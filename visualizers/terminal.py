@@ -1,0 +1,251 @@
+"""Терминальный визуализатор.
+
+Единственная реализация Visualizer, которая работает без GUI:
+рисует состояние в stdout, читает команды из stdin и превращает их
+в Command-объекты, которые отдаёт контроллеру.
+
+    vis = TerminalVisualizer()
+    Controller(core, vis)      # ← вызовет vis.attach_controller(ctrl)
+    vis.run()                  # ← запускает цикл ввода-вывода
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Optional
+
+from commands import (
+    AddPlayer,
+    Judge,
+    Quit,
+    SelectCell,
+    SelectResponder,
+    StartGame,
+)
+from state import Cell, GameState, Phase
+from visualizers.base import Visualizer
+
+if TYPE_CHECKING:
+    from controller import Controller
+
+
+class TerminalVisualizer(Visualizer):
+    """Консольный «экран + клавиатура» для игры."""
+
+    def __init__(self) -> None:
+        self.controller: Optional[Controller] = None
+        self._state: Optional[GameState] = None
+
+    # ==============================================================
+    #  Visualizer
+    # ==============================================================
+
+    def attach_controller(self, controller: Controller) -> None:
+        self.controller = controller
+
+    def render(self, state: GameState) -> None:
+        self._state = state
+        self._clear()
+        self._draw(state)
+
+    # ==============================================================
+    #  Запуск
+    # ==============================================================
+
+    def run(self) -> None:
+        if self.controller is None:
+            raise RuntimeError(
+                "TerminalVisualizer.run(): attach_controller() не вызван. "
+                "Создайте Controller(core, visualizer) перед запуском."
+            )
+
+        self.render(self.controller.core.state)
+
+        while True:
+            try:
+                line = input(self._prompt(self._state)).strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\nВыход.")
+                return
+
+            cmd = self._parse(line)
+            if cmd is None:
+                continue
+            if isinstance(cmd, Quit):
+                return
+            self._execute(cmd)
+
+    # ==============================================================
+    #  Единая точка отправки команд
+    # ==============================================================
+
+    def _execute(self, cmd) -> None:
+        """Проверяет привязку контроллера и отправляет команду.
+
+        Единственное место в классе, где происходит обращение
+        к `self.controller.execute(...)`. Все остальные методы
+        зовут только `_execute` — так Pylance видит сужение
+        Optional[Controller] -> Controller в одном месте,
+        а не в каждом колбэке отдельно.
+        """
+        if self.controller is None:
+            raise RuntimeError(
+                "TerminalVisualizer: attach_controller() не вызван."
+            )
+        self.controller.execute(cmd)
+
+    # ==============================================================
+    #  Отрисовка
+    # ==============================================================
+
+    @staticmethod
+    def _clear() -> None:
+        """Очистить экран ANSI-последовательностью."""
+        print("\033[2J\033[H", end="", flush=True)
+
+    def _draw(self, state: GameState) -> None:
+        self._draw_header(state)
+
+        if state.phase == Phase.END:
+            self._draw_end(state)
+            return
+
+        if state.themes:
+            self._draw_board(state)
+
+        if state.current_cell is not None:
+            self._draw_question(state.current_cell, state)
+
+        if state.error:
+            print(f"\n  ⚠  {state.error}")
+
+    def _draw_header(self, state: GameState) -> None:
+        print("═" * 60)
+        if state.players:
+            parts = [f"{p.name}: {p.score}" for p in state.players.values()]
+            print("  " + "   │   ".join(parts))
+        else:
+            print("  (игроков пока нет)")
+        print(f"  Фаза: {state.phase.name}")
+        print("═" * 60)
+
+    def _draw_board(self, state: GameState) -> None:
+        print()
+        for i, theme in enumerate(state.themes, 1):
+            cells = "  ".join(
+                f"[{c.value}]" if not c.used else "  —  "
+                for c in theme.cells
+            )
+            print(f"  {i}. {theme.name:<18} {cells}")
+
+    def _draw_question(self, cell: Cell, state: GameState) -> None:
+        print()
+        print(f"  ┌─ {cell.theme} / {cell.value}")
+        print(f"  │ Вопрос: {cell.question}")
+        if state.phase == Phase.JUDGING:
+            print(f"  │ Ответ:  {cell.answer}")
+            print(f"  │ Отвечает: {state.current_responder}")
+        print("  └" + "─" * 50)
+
+    def _draw_end(self, state: GameState) -> None:
+        print()
+        print("  🏁  ИГРА ОКОНЧЕНА\n")
+        for p in sorted(state.players.values(), key=lambda x: -x.score):
+            print(f"    {p.name:<15} {p.score}")
+        winner = max(state.players.values(), key=lambda p: p.score)
+        print(f"\n  🏆  Победитель: {winner.name} ({winner.score})")
+
+    # ==============================================================
+    #  Подсказка
+    # ==============================================================
+
+    def _prompt(self, state: Optional[GameState]) -> str:
+        if state is None:
+            return "> "
+        return {
+            Phase.SETUP:    "Имя игрока ('start' — начать, Enter — выйти): ",
+            Phase.BOARD:    "Тема и стоимость (например '1 200'): ",
+            Phase.QUESTION: "Кто отвечает (номер или имя): ",
+            Phase.JUDGING:  "Ответ верный? (y/n): ",
+            Phase.END:      "Enter — выход: ",
+        }.get(state.phase, "> ")
+
+    # ==============================================================
+    #  Парсинг ввода: state передаётся аргументом
+    # ==============================================================
+
+    def _parse(self, line: str):
+        if self._state is None:
+            return None
+        state = self._state
+        phase = state.phase
+
+        if phase == Phase.SETUP:
+            return self._parse_setup(line)
+        if phase == Phase.BOARD:
+            return self._parse_board(line, state)
+        if phase == Phase.QUESTION:
+            return self._parse_question(line, state)
+        if phase == Phase.JUDGING:
+            return self._parse_judging(line)
+        if phase == Phase.END:
+            return Quit()
+        return None
+
+    def _parse_setup(self, line: str):
+        if not line:
+            return Quit()
+        if line.lower() == "start":
+            return StartGame()
+        return AddPlayer(line)
+
+    def _parse_board(self, line: str, state: GameState):
+        parts = line.split()
+        if len(parts) != 2:
+            self._warn("Формат: '<номер темы> <стоимость>'")
+            return None
+        try:
+            theme_idx = int(parts[0]) - 1
+            value = int(parts[1])
+        except ValueError:
+            self._warn("Номер темы и стоимость должны быть числами")
+            return None
+        themes = state.themes
+        if not (0 <= theme_idx < len(themes)):
+            self._warn(f"Нет темы №{theme_idx + 1}")
+            return None
+        return SelectCell(themes[theme_idx].name, value)
+
+    def _parse_question(self, line: str, state: GameState):
+        if not line:
+            return None
+
+        try:
+            idx = int(line) - 1
+        except ValueError:
+            idx = None
+
+        players = state.players
+        if idx is not None:
+            names = list(players)
+            if 0 <= idx < len(names):
+                return SelectResponder(names[idx])
+            self._warn(f"Нет игрока №{idx + 1}")
+            return None
+
+        if line in players:
+            return SelectResponder(line)
+        self._warn(f"Нет игрока с именем «{line}»")
+        return None
+
+    def _parse_judging(self, line: str):
+        low = line.strip().lower()
+        if low in ("y", "yes", "д", "да", "1", "+"):
+            return Judge(True)
+        if low in ("n", "no", "н", "нет", "0", "-"):
+            return Judge(False)
+        if not low:
+            return None
+        self._warn("Введите 'y' (верно) или 'n' (неверно)")
+        return None
+
+    def _warn(self, msg: str) -> None:
+        print(f"  ! {msg}")

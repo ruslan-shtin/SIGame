@@ -1,0 +1,395 @@
+"""Графический визуализатор (tkinter).
+
+Единственное окно, содержимое которого **полностью перестраивается**
+на каждый `render(state)`. Это самая простая и надёжная модель для
+небольшой игры: не нужно вручную синхронизировать отдельные виджеты
+с полями `GameState` — рисуем с нуля то, что пришло.
+
+Три зоны окна:
+    ┌─ header (счёт игроков + текущая фаза) ───────┐
+    ├─ content (зависит от фазы) ──────────────────┤
+    └─ status (текст ошибки) ──────────────────────┘
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Optional
+import tkinter as tk
+from tkinter import ttk
+
+from commands import (
+    AddPlayer,
+    Judge,
+    SelectCell,
+    SelectResponder,
+    StartGame,
+)
+from state import GameState, Phase
+from visualizers.base import Visualizer
+
+if TYPE_CHECKING:
+    from controller import Controller
+
+class GUIVisualizer(Visualizer):
+    """Окно tkinter для игры."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.controller: Optional[Controller] = None
+
+        # Ссылки на StringVar-ы текущих полей ввода.
+        # Живут на self, чтобы после перерисовки можно было
+        # восстановить введённое пользователем значение,
+        # если предыдущая команда завершилась ошибкой.
+        self._name_var: Optional[tk.StringVar] = None
+        self._responder_var: Optional[tk.StringVar] = None
+
+        self.root.title("Своя игра")
+        self.root.geometry("1000x720")
+        self.root.minsize(800, 600)
+
+        # --- верхняя полоса: счёт + фаза ---
+        self.header = tk.Frame(self.root, bg="#2c3e50")
+        self.header.pack(fill="x")
+
+        # --- центральная зона: содержимое фазы ---
+        self.content = tk.Frame(self.root)
+        self.content.pack(fill="both", expand=True, padx=10, pady=10)
+
+        # --- нижняя строка: ошибки ---
+        self.status_var = tk.StringVar(value="")
+        tk.Label(
+            self.root, textvariable=self.status_var,
+            anchor="w", bg="#ecf0f1", fg="#c0392b",
+            padx=10, pady=4,
+        ).pack(fill="x", side="bottom")
+
+    def _execute(self, cmd) -> None:
+        """Проверяет, что контроллер привязан, и отправляет команду."""
+        if self.controller is None:
+            raise RuntimeError(
+                "GUIVisualizer: attach_controller() не вызван. "
+                "Создайте Controller(core, visualizer) перед запуском."
+            )
+        self.controller.execute(cmd)
+
+    # ==============================================================
+    #  Visualizer
+    # ==============================================================
+
+    def attach_controller(self, controller: Controller) -> None:
+        self.controller = controller
+
+    def render(self, state: GameState) -> None:
+        self._render_header(state)
+        self._render_content(state)
+        self.status_var.set(f"⚠  {state.error}" if state.error else "")
+
+    # ==============================================================
+    #  Header
+    # ==============================================================
+
+    def _render_header(self, state: GameState) -> None:
+        for w in self.header.winfo_children():
+            w.destroy()
+
+        if state.players:
+            for p in state.players.values():
+                tk.Label(
+                    self.header,
+                    text=f"{p.name}: {p.score}",
+                    font=("Arial", 14, "bold"),
+                    fg="white", bg="#2c3e50",
+                    padx=15, pady=8,
+                ).pack(side="left")
+        else:
+            tk.Label(
+                self.header, text="Игроков пока нет",
+                fg="white", bg="#2c3e50", padx=15, pady=8,
+            ).pack(side="left")
+
+        tk.Label(
+            self.header, text=f"Фаза: {state.phase.name}",
+            fg="#bdc3c7", bg="#2c3e50", padx=15, pady=8,
+        ).pack(side="right")
+
+    # ==============================================================
+    #  Content (диспетчер по фазе)
+    # ==============================================================
+
+    def _render_content(self, state: GameState) -> None:
+        for w in self.content.winfo_children():
+            w.destroy()
+
+        if state.phase == Phase.SETUP:
+            self._build_setup_ui(state)
+        elif state.phase == Phase.BOARD:
+            self._build_board_ui(state)
+        elif state.phase == Phase.QUESTION:
+            self._build_question_ui(state)
+        elif state.phase == Phase.JUDGING:
+            self._build_judging_ui(state)
+        elif state.phase == Phase.END:
+            self._build_end_ui(state)
+
+    # ==============================================================
+    #  SETUP — набор игроков
+    # ==============================================================
+
+    def _build_setup_ui(self, state: GameState) -> None:
+        tk.Label(
+            self.content, text="Добавление игроков",
+            font=("Arial", 18, "bold"),
+        ).pack(pady=10)
+
+        frame = tk.Frame(self.content)
+        frame.pack(pady=10)
+
+        # Сохраняем введённое имя, если прошлая команда упала с ошибкой
+        # (например, «игрок уже существует») — чтобы пользователь мог
+        # поправить одну букву, а не вводить заново.
+        initial = ""
+        if state.error and self._name_var is not None:
+            initial = self._name_var.get()
+
+        self._name_var = tk.StringVar(value=initial)
+        entry = tk.Entry(
+            frame, textvariable=self._name_var,
+            width=30, font=("Arial", 14),
+        )
+        entry.pack(side="left", padx=5)
+        entry.focus_set()
+        entry.bind("<Return>", lambda e: self._add_player())
+
+        tk.Button(
+            frame, text="Добавить", font=("Arial", 12),
+            command=self._add_player,
+        ).pack(side="left", padx=5)
+
+        if state.players:
+            tk.Label(
+                self.content, text="Уже добавлены:",
+                font=("Arial", 12),
+            ).pack(pady=(20, 5))
+            tk.Label(
+                self.content,
+                text=", ".join(state.players.keys()),
+                font=("Arial", 14, "bold"),
+            ).pack()
+
+        start_btn = tk.Button(
+            self.content, text="▶ Начать игру",
+            font=("Arial", 14, "bold"),
+            bg="#27ae60", fg="white", padx=20, pady=10,
+            command=lambda: self._execute(StartGame()),
+        )
+        start_btn.pack(pady=30)
+        if not state.players:
+            start_btn.config(state="disabled")
+
+    def _add_player(self) -> None:
+        if self._name_var is None:
+            return
+        name = self._name_var.get().strip()
+        if name:
+            self._execute(AddPlayer(name))
+
+    # ==============================================================
+    #  BOARD — сетка тем
+    # ==============================================================
+
+    def _build_board_ui(self, state: GameState) -> None:
+        board = tk.Frame(self.content)
+        board.pack(expand=True)
+
+        for col, theme in enumerate(state.themes):
+            tk.Label(
+                board, text=theme.name,
+                font=("Arial", 14, "bold"),
+                bg="#3498db", fg="white",
+                padx=15, pady=10,
+            ).grid(row=0, column=col, padx=3, pady=3, sticky="ew")
+
+            for row, cell in enumerate(theme.cells, start=1):
+                used = cell.used
+                tk.Button(
+                    board,
+                    text=str(cell.value) if not used else "—",
+                    font=("Arial", 16, "bold"),
+                    width=10, height=3,
+                    state="disabled" if used else "normal",
+                    bg="#f39c12" if not used else "#bdc3c7",
+                    fg="white" if not used else "#7f8c8d",
+                    activebackground="#e67e22",
+                    command=(lambda t=theme.name, v=cell.value:
+                             self._execute(SelectCell(t, v))),
+                ).grid(row=row, column=col, padx=3, pady=3)
+
+    # ==============================================================
+    #  QUESTION — показ вопроса, выбор отвечающего
+    # ==============================================================
+
+    def _build_question_ui(self, state: GameState) -> None:
+        cell = state.current_cell
+        if cell is None:
+            return
+
+        tk.Label(
+            self.content,
+            text=f"{cell.theme} — {cell.value}",
+            font=("Arial", 16, "bold"),
+        ).pack(pady=(0, 10))
+
+        q_frame = tk.LabelFrame(
+            self.content, text="Вопрос", padx=10, pady=10,
+        )
+        q_frame.pack(fill="x", pady=5)
+        tk.Label(
+            q_frame, text=cell.question,
+            font=("Arial", 18), wraplength=800,
+            justify="center",
+        ).pack()
+
+        tk.Label(
+            self.content, text="Кто отвечает?",
+            font=("Arial", 12),
+        ).pack(pady=(20, 5))
+
+        initial = ""
+        if state.error and self._responder_var is not None:
+            initial = self._responder_var.get()
+        if not initial and state.players:
+            initial = next(iter(state.players))
+        self._responder_var = tk.StringVar(value=initial)
+
+        ttk.Combobox(
+            self.content,
+            textvariable=self._responder_var,
+            values=list(state.players.keys()),
+            state="readonly",
+            font=("Arial", 12), width=30,
+        ).pack(pady=5)
+
+        tk.Button(
+            self.content, text="Ответить",
+            font=("Arial", 12, "bold"),
+            command=self._submit_responder,
+        ).pack(pady=10)
+
+    def _submit_responder(self) -> None:
+        if self._responder_var is None:
+            return
+        name = self._responder_var.get()
+        if name:
+            self._execute(SelectResponder(name))
+
+    # ==============================================================
+    #  JUDGING — вердикт
+    # ==============================================================
+
+    def _build_judging_ui(self, state: GameState) -> None:
+        cell = state.current_cell
+        if cell is None:
+            return
+
+        tk.Label(
+            self.content,
+            text=f"{cell.theme} — {cell.value}",
+            font=("Arial", 16, "bold"),
+        ).pack(pady=(0, 10))
+
+        q_frame = tk.LabelFrame(
+            self.content, text="Вопрос", padx=10, pady=10,
+        )
+        q_frame.pack(fill="x", pady=5)
+        tk.Label(
+            q_frame, text=cell.question,
+            font=("Arial", 16), wraplength=800,
+            justify="center",
+        ).pack()
+
+        a_frame = tk.LabelFrame(
+            self.content, text="Правильный ответ",
+            padx=10, pady=10,
+        )
+        a_frame.pack(fill="x", pady=5)
+        tk.Label(
+            a_frame, text=cell.answer,
+            font=("Arial", 16, "bold"), fg="#27ae60",
+            wraplength=800, justify="center",
+        ).pack()
+
+        tk.Label(
+            self.content,
+            text=f"Отвечает: {state.current_responder}",
+            font=("Arial", 14, "bold"), fg="#3498db",
+        ).pack(pady=10)
+
+        btn_frame = tk.Frame(self.content)
+        btn_frame.pack(pady=10)
+
+        tk.Button(
+            btn_frame, text="✔ Верно",
+            font=("Arial", 14, "bold"),
+            bg="#27ae60", fg="white",
+            padx=20, pady=10,
+            command=lambda: self._execute(Judge(True)),
+        ).pack(side="left", padx=10)
+
+        tk.Button(
+            btn_frame, text="✘ Неверно",
+            font=("Arial", 14, "bold"),
+            bg="#c0392b", fg="white",
+            padx=20, pady=10,
+            command=lambda: self._execute(Judge(False)),
+        ).pack(side="left", padx=10)
+
+    # ==============================================================
+    #  END — финал
+    # ==============================================================
+
+    def _build_end_ui(self, state: GameState) -> None:
+        tk.Label(
+            self.content, text="🏁 Игра окончена",
+            font=("Arial", 24, "bold"),
+        ).pack(pady=20)
+
+        sorted_players = sorted(
+            state.players.values(), key=lambda p: -p.score,
+        )
+
+        for i, p in enumerate(sorted_players, 1):
+            bg = "#f1c40f" if i == 1 else "#ecf0f1"
+            font = ("Arial", 16, "bold" if i == 1 else "normal")
+            tk.Label(
+                self.content,
+                text=f"{i}. {p.name} — {p.score}",
+                font=font, bg=bg,
+                padx=20, pady=8, width=40,
+            ).pack(pady=3)
+
+        if sorted_players:
+            winner = sorted_players[0]
+            tk.Label(
+                self.content,
+                text=f"🏆 Победитель: {winner.name}",
+                font=("Arial", 20, "bold"),
+                fg="#f39c12",
+            ).pack(pady=20)
+
+        tk.Button(
+            self.content, text="Закрыть",
+            font=("Arial", 12),
+            command=self.root.destroy,
+        ).pack(pady=10)
+
+    # ==============================================================
+    #  run
+    # ==============================================================
+
+    def run(self) -> None:
+        if self.controller is None:
+            raise RuntimeError(
+                "GUIVisualizer.run(): attach_controller() не вызван."
+            )
+        self.render(self.controller.core.state)
+        self.root.mainloop()
