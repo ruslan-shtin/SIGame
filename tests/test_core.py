@@ -1,17 +1,18 @@
 """Юнит-тесты для core.py.
 
-Ядро — самая важная часть проекта: именно здесь живут правила игры.
-Поэтому тесты покрывают:
-  - каждую фазу (SETUP, BOARD, QUESTION, JUDGING, END)
-  - каждую команду во всех фазах (happy path + неверная фаза)
-  - валидацию (CoreError → state.error)
-  - полный ход партии
-  - ошибки загрузки банка
-  - граничные случаи (последняя ячейка, отрицательный счёт и т. п.)
+Покрытие:
+  * каждая фаза (SETUP → BOARD → QUESTION → JUDGING → ANSWER_SHOW → END)
+  * каждая команда во всех фазах (happy path + неверная фаза)
+  * пропуск вопроса (SkipQuestion)
+  * многократный выбор отвечающего после неверных ответов
+  * корректная работа с `wrong_responders`
+  * ContinueAfterAnswer → BOARD / END
+  * валидация (CoreError → state.error)
+  * полный ход партии, включая пропуски и повторные попытки
+  * ошибки загрузки банка
+  * граничные случаи (последняя ячейка, отрицательный счёт, guard'ы в _judge)
 
-Тесты НЕ требуют ни UI, ни файлов на диске — банк подсовывается
-функцией-заглушкой. Это и есть главный смысл архитектуры:
-ядро можно тестировать без единой строчки представления.
+Тесты НЕ требуют ни UI, ни файлов — банк подсовывается функцией-заглушкой.
 """
 from __future__ import annotations
 
@@ -19,9 +20,11 @@ import pytest
 
 from commands import (
     AddPlayer,
+    ContinueAfterAnswer,
     Judge,
     SelectCell,
     SelectResponder,
+    SkipQuestion,
     StartGame,
 )
 from core import CoreError, GameCore
@@ -36,7 +39,8 @@ def make_bank(*themes) -> list[Theme]:
     """Фабрика банка. Каждая тема — (name, [values])."""
     result = []
     for name, values in themes:
-        cells = [Cell(theme=name, value=v, question=f"Q{v}", answer=f"A{v}")
+        cells = [Cell(theme=name, value=v,
+                      question=f"Q{v}", answer=f"A{v}")
                  for v in values]
         result.append(Theme(name=name, cells=cells))
     return result
@@ -61,7 +65,7 @@ def core(load_bank):
 
 @pytest.fixture
 def core_with_players(core):
-    """Ядро в фазе SETUP с двумя игроками."""
+    """Ядро в фазе SETUP с двумя игроками: Аня и Боря."""
     core.apply(AddPlayer("Аня"))
     core.apply(AddPlayer("Боря"))
     return core
@@ -89,7 +93,7 @@ def core_in_judging(core_in_question):
 
 
 # ==================================================================
-#  Базовая механика: apply возвращает state
+#  Контракт apply()
 # ==================================================================
 
 class TestApplyContract:
@@ -99,7 +103,7 @@ class TestApplyContract:
         assert state is core.state
 
     def test_unknown_command_sets_error(self, core):
-        class Weird:  # не из commands.py
+        class Weird:
             pass
 
         state = core.apply(Weird())
@@ -107,26 +111,23 @@ class TestApplyContract:
         assert "Неизвестная команда" in state.error
 
     def test_error_cleared_on_success(self, core):
-        # сначала ошибка
         core.apply(AddPlayer("Аня"))
-        core.apply(AddPlayer("Аня"))   # дубликат → ошибка
+        core.apply(AddPlayer("Аня"))      # дубликат → ошибка
         assert core.state.error is not None
 
-        # следующая команда успешна — ошибка стирается
         core.apply(AddPlayer("Боря"))
         assert core.state.error is None
 
     def test_error_does_not_break_phase(self, core):
         core.apply(AddPlayer("Аня"))
-        core.apply(StartGame())        # теперь BOARD
-        # попытка добавить игрока в BOARD → ошибка, но фаза остаётся BOARD
-        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())           # BOARD
+        core.apply(AddPlayer("Боря"))     # ошибка
         assert core.state.error is not None
         assert core.state.phase == Phase.BOARD
 
 
 # ==================================================================
-#  Фаза SETUP: add_player
+#  SETUP: add_player
 # ==================================================================
 
 class TestAddPlayer:
@@ -156,7 +157,7 @@ class TestAddPlayer:
 
 
 # ==================================================================
-#  Фаза SETUP → BOARD: start_game
+#  SETUP → BOARD: start_game
 # ==================================================================
 
 class TestStartGame:
@@ -183,7 +184,6 @@ class TestStartGame:
         assert [t.name for t in themes] == ["Космос", "Лудка"]
 
     def test_start_game_empties_themes_unused(self, core_with_players):
-        """Свежий банк → все ячейки used=False."""
         core_with_players.apply(StartGame())
         for t in core_with_players.state.themes:
             for c in t.cells:
@@ -203,10 +203,8 @@ class TestStartGameBankErrors:
         core = GameCore(broken_bank)
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
-
         assert core.state.error is not None
         assert "битый JSON" in core.state.error
-        # фаза не изменилась
         assert core.state.phase == Phase.SETUP
 
     def test_empty_bank_rejected(self):
@@ -218,7 +216,6 @@ class TestStartGameBankErrors:
         assert core.state.phase == Phase.SETUP
 
     def test_missing_file_becomes_core_error(self):
-        """load_bank сам бросает FileNotFoundError — ядро ловит и оборачивает."""
         def missing_bank():
             raise FileNotFoundError("data/bank.json")
 
@@ -230,7 +227,7 @@ class TestStartGameBankErrors:
 
 
 # ==================================================================
-#  Фаза BOARD: select_cell
+#  BOARD → QUESTION: select_cell
 # ==================================================================
 
 class TestSelectCell:
@@ -244,8 +241,7 @@ class TestSelectCell:
 
     def test_cell_marked_as_used(self, core_in_board):
         core_in_board.apply(SelectCell("Космос", 200))
-        cell = core_in_board.state.current_cell
-        assert cell.used is True
+        assert core_in_board.state.current_cell.used is True
 
     def test_select_missing_theme_rejected(self, core_in_board):
         core_in_board.apply(SelectCell("Нет такой", 100))
@@ -257,11 +253,9 @@ class TestSelectCell:
         assert core_in_board.state.error is not None
 
     def test_select_used_cell_rejected(self, core_in_board):
-        # сыграли 100
         core_in_board.apply(SelectCell("Космос", 100))
         core_in_board.apply(SelectResponder("Аня"))
-        core_in_board.apply(Judge(True))
-        # пытаемся сыграть ту же ячейку ещё раз
+        core_in_board.apply(Judge(True))              # → BOARD
         core_in_board.apply(SelectCell("Космос", 100))
         assert core_in_board.state.error is not None
         assert "уже сыграна" in core_in_board.state.error
@@ -280,9 +274,13 @@ class TestSelectCell:
         core_in_judging.apply(SelectCell("Космос", 200))
         assert core_in_judging.state.error is not None
 
+    def test_wrong_responders_empty_on_fresh_cell(self, core_in_board):
+        core_in_board.apply(SelectCell("Космос", 100))
+        assert core_in_board.state.wrong_responders == set()
+
 
 # ==================================================================
-#  Фаза QUESTION: select_responder
+#  QUESTION → JUDGING: select_responder
 # ==================================================================
 
 class TestSelectResponder:
@@ -307,12 +305,19 @@ class TestSelectResponder:
         core_with_players.apply(SelectResponder("Аня"))
         assert core_with_players.state.error is not None
 
+    def test_wrong_responder_cannot_be_selected_again(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня wrong → QUESTION
+        core_in_judging.apply(SelectResponder("Аня"))
+        assert core_in_judging.state.error is not None
+        assert "неправильно" in core_in_judging.state.error.lower()
+        assert core_in_judging.state.phase == Phase.QUESTION
+
 
 # ==================================================================
-#  Фаза JUDGING: judge
+#  JUDGING → BOARD / QUESTION / ANSWER_SHOW / END
 # ==================================================================
 
-class TestJudge:
+class TestJudgeBasics:
 
     def test_correct_answer_adds_points(self, core_in_judging):
         core_in_judging.apply(Judge(True))
@@ -322,11 +327,21 @@ class TestJudge:
         core_in_judging.apply(Judge(False))
         assert core_in_judging.state.players["Аня"].score == -100
 
-    def test_after_judge_state_returns_to_board(self, core_in_judging):
+    def test_after_correct_judge_returns_to_board(self, core_in_judging):
         core_in_judging.apply(Judge(True))
         assert core_in_judging.state.phase == Phase.BOARD
         assert core_in_judging.state.current_cell is None
         assert core_in_judging.state.current_responder is None
+        assert core_in_judging.state.wrong_responders == set()
+
+    def test_after_wrong_judge_returns_to_question_when_others_remain(
+        self, core_in_judging
+    ):
+        core_in_judging.apply(Judge(False))         # Боря ещё может ответить
+        assert core_in_judging.state.phase == Phase.QUESTION
+        assert core_in_judging.state.current_cell is not None
+        assert core_in_judging.state.current_responder is None
+        assert core_in_judging.state.wrong_responders == {"Аня"}
 
     def test_other_player_score_unchanged(self, core_in_judging):
         core_in_judging.apply(Judge(True))
@@ -342,41 +357,165 @@ class TestJudge:
         assert core_in_question.state.error is not None
         assert core_in_question.state.phase == Phase.QUESTION
 
-    def test_double_judge_does_not_double_score(self, core_in_judging):
+    def test_double_judge_correct_does_not_double_score(self, core_in_judging):
         core_in_judging.apply(Judge(True))
-        # фаза уже BOARD, повторный Judge → ошибка, счёт не меняется
-        core_in_judging.apply(Judge(True))
+        core_in_judging.apply(Judge(True))          # ошибка: фаза BOARD
         assert core_in_judging.state.players["Аня"].score == 100
 
 
 # ==================================================================
-#  Фаза END: последняя ячейка
+#  Повторные попытки после неправильного ответа
+# ==================================================================
+
+class TestMultipleAnswers:
+
+    def test_other_player_can_respond_after_wrong(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня wrong → QUESTION
+        core_in_judging.apply(SelectResponder("Боря"))
+        assert core_in_judging.state.phase == Phase.JUDGING
+        assert core_in_judging.state.current_responder == "Боря"
+
+    def test_correct_second_attempt_returns_to_board(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня -100
+        core_in_judging.apply(SelectResponder("Боря"))
+        core_in_judging.apply(Judge(True))          # Боря +100 → BOARD
+        assert core_in_judging.state.phase == Phase.BOARD
+        assert core_in_judging.state.players["Аня"].score == -100
+        assert core_in_judging.state.players["Боря"].score == 100
+        assert core_in_judging.state.wrong_responders == set()
+
+    def test_all_wrong_goes_to_answer_show(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня wrong
+        core_in_judging.apply(SelectResponder("Боря"))
+        core_in_judging.apply(Judge(False))         # Боря wrong → все
+        assert core_in_judging.state.phase == Phase.ANSWER_SHOW
+        assert core_in_judging.state.wrong_responders == {"Аня", "Боря"}
+        assert core_in_judging.state.current_cell is not None
+
+    def test_single_player_wrong_goes_to_answer_show(self):
+        def bank():
+            return make_bank(("Тема", [100]))
+        core = GameCore(bank)
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))                    # Аня -100 → ANSWER_SHOW
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.wrong_responders == {"Аня"}
+
+    def test_wrong_responders_tracked_through_retries(self, core_in_judging):
+        core_in_judging.apply(Judge(False))
+        assert core_in_judging.state.wrong_responders == {"Аня"}
+        core_in_judging.apply(SelectResponder("Боря"))
+        core_in_judging.apply(Judge(False))
+        assert core_in_judging.state.wrong_responders == {"Аня", "Боря"}
+
+
+# ==================================================================
+#  Пропуск вопроса
+# ==================================================================
+
+class TestSkipQuestion:
+
+    def test_skip_goes_to_answer_show(self, core_in_question):
+        core_in_question.apply(SkipQuestion())
+        assert core_in_question.state.phase == Phase.ANSWER_SHOW
+        assert core_in_question.state.current_cell is not None
+        assert core_in_question.state.current_responder is None
+        assert core_in_question.state.wrong_responders == set()
+
+    def test_skip_outside_question_rejected(self, core_in_board):
+        core_in_board.apply(SkipQuestion())
+        assert core_in_board.state.error is not None
+        assert core_in_board.state.phase == Phase.BOARD
+
+    def test_skip_in_judging_rejected(self, core_in_judging):
+        core_in_judging.apply(SkipQuestion())
+        assert core_in_judging.state.error is not None
+        assert core_in_judging.state.phase == Phase.JUDGING
+
+    def test_skip_does_not_change_scores(self, core_in_question):
+        core_in_question.apply(SkipQuestion())
+        for p in core_in_question.state.players.values():
+            assert p.score == 0
+
+    def test_skip_after_wrong_preserves_wrong_responders(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня wrong → QUESTION
+        assert core_in_judging.state.wrong_responders == {"Аня"}
+        core_in_judging.apply(SkipQuestion())       # → ANSWER_SHOW
+        assert core_in_judging.state.phase == Phase.ANSWER_SHOW
+        assert core_in_judging.state.wrong_responders == {"Аня"}
+
+
+# ==================================================================
+#  ANSWER_SHOW → BOARD / END
+# ==================================================================
+
+class TestContinueAfterAnswer:
+
+    def test_continue_from_answer_show_returns_to_board(self, core_in_question):
+        core_in_question.apply(SkipQuestion())
+        core_in_question.apply(ContinueAfterAnswer())
+        assert core_in_question.state.phase == Phase.BOARD
+        assert core_in_question.state.current_cell is None
+        assert core_in_question.state.current_responder is None
+        assert core_in_question.state.wrong_responders == set()
+
+    def test_continue_outside_answer_show_rejected(self, core_in_board):
+        core_in_board.apply(ContinueAfterAnswer())
+        assert core_in_board.state.error is not None
+        assert core_in_board.state.phase == Phase.BOARD
+
+    def test_continue_in_question_rejected(self, core_in_question):
+        core_in_question.apply(ContinueAfterAnswer())
+        assert core_in_question.state.error is not None
+        assert core_in_question.state.phase == Phase.QUESTION
+
+    def test_continue_clears_wrong_responders(self, core_in_judging):
+        core_in_judging.apply(Judge(False))         # Аня wrong
+        core_in_judging.apply(SkipQuestion())       # → ANSWER_SHOW
+        core_in_judging.apply(ContinueAfterAnswer())  # → BOARD
+        assert core_in_judging.state.wrong_responders == set()
+
+
+# ==================================================================
+#  Фаза END
 # ==================================================================
 
 class TestEndPhase:
 
-    def test_end_when_all_cells_used(self):
-        """Банк из одной ячейки → после её судейства сразу END."""
+    def test_end_when_all_cells_used_after_correct(self):
         def tiny_bank():
             return make_bank(("Тема", [100]))
-
         core = GameCore(tiny_bank)
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         core.apply(SelectCell("Тема", 100))
         core.apply(SelectResponder("Аня"))
         core.apply(Judge(True))
+        assert core.state.phase == Phase.END
 
+    def test_end_when_all_cells_used_after_answer_show(self):
+        def tiny_bank():
+            return make_bank(("Тема", [100]))
+        core = GameCore(tiny_bank)
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))                    # → ANSWER_SHOW
+        assert core.state.phase == Phase.ANSWER_SHOW
+        core.apply(ContinueAfterAnswer())
         assert core.state.phase == Phase.END
 
     def test_not_end_when_cells_remain(self, core_in_judging):
         core_in_judging.apply(Judge(True))
-        assert core_in_judging.state.phase == Phase.BOARD  # остались 200, 300, Лудка/100
+        assert core_in_judging.state.phase == Phase.BOARD
 
     def test_commands_rejected_in_end(self):
         def tiny_bank():
             return make_bank(("Тема", [100]))
-
         core = GameCore(tiny_bank)
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
@@ -385,21 +524,46 @@ class TestEndPhase:
         core.apply(Judge(True))
         assert core.state.phase == Phase.END
 
-        # в END ни одна команда не принимается
-        for cmd in (SelectCell("Тема", 100), SelectResponder("Аня"), Judge(True)):
+        for cmd in (
+            SelectCell("Тема", 100),
+            SelectResponder("Аня"),
+            Judge(True),
+            SkipQuestion(),
+            ContinueAfterAnswer(),
+        ):
             core.apply(cmd)
             assert core.state.error is not None
             assert core.state.phase == Phase.END
 
 
 # ==================================================================
-#  Полный ход партии
+#  Полные партии
 # ==================================================================
 
 class TestFullGame:
 
-    def test_full_game_one_theme(self):
-        """Сыграем весь банк из одной темы (3 ячейки)."""
+    def test_full_game_all_correct(self):
+        def bank():
+            return make_bank(("Космос", [100, 200]))
+
+        core = GameCore(bank)
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+
+        core.apply(SelectCell("Космос", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))                     # +100
+
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectResponder("Боря"))
+        core.apply(Judge(True))                     # +200
+
+        assert core.state.phase == Phase.END
+        assert core.state.players["Аня"].score == 100
+        assert core.state.players["Боря"].score == 200
+
+    def test_full_game_with_wrong_and_skip(self):
         def bank():
             return make_bank(("Космос", [100, 200, 300]))
 
@@ -413,10 +577,17 @@ class TestFullGame:
         core.apply(SelectResponder("Аня"))
         core.apply(Judge(True))
 
-        # 200 → Боря, неверно → -200
+        # 200 → Боря, неверно → -200 → QUESTION (Аня ещё может)
         core.apply(SelectCell("Космос", 200))
         core.apply(SelectResponder("Боря"))
         core.apply(Judge(False))
+        assert core.state.phase == Phase.QUESTION
+        assert core.state.wrong_responders == {"Боря"}
+
+        # Аня пропускает вопрос → ANSWER_SHOW → BOARD
+        core.apply(SkipQuestion())
+        assert core.state.phase == Phase.ANSWER_SHOW
+        core.apply(ContinueAfterAnswer())
 
         # 300 → Аня, верно → +300
         core.apply(SelectCell("Космос", 300))
@@ -424,8 +595,27 @@ class TestFullGame:
         core.apply(Judge(True))
 
         assert core.state.phase == Phase.END
-        assert core.state.players["Аня"].score == 400   # 100 + 300
+        assert core.state.players["Аня"].score == 400
         assert core.state.players["Боря"].score == -200
+
+    def test_full_game_with_retry_correct(self):
+        def bank():
+            return make_bank(("Космос", [100]))
+
+        core = GameCore(bank)
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+
+        core.apply(SelectCell("Космос", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))                    # Аня -100 → QUESTION
+        core.apply(SelectResponder("Боря"))
+        core.apply(Judge(True))                     # Боря +100 → END
+
+        assert core.state.phase == Phase.END
+        assert core.state.players["Аня"].score == -100
+        assert core.state.players["Боря"].score == 100
 
     def test_all_cells_used_after_full_game(self):
         def bank():
@@ -445,24 +635,21 @@ class TestFullGame:
         assert core.state.players["Аня"].score == 200
 
     def test_same_player_can_win_multiple_cells(self, core_in_judging):
-        """Один и тот же игрок отвечает на несколько вопросов подряд."""
-        core_in_judging.apply(Judge(True))                       # Космос/100 → +100
+        core_in_judging.apply(Judge(True))          # Космос/100 → +100
         core_in_judging.apply(SelectCell("Космос", 200))
         core_in_judging.apply(SelectResponder("Аня"))
-        core_in_judging.apply(Judge(True))                       # Космос/200 → +200
-
+        core_in_judging.apply(Judge(True))          # Космос/200 → +200
         assert core_in_judging.state.players["Аня"].score == 300
         assert core_in_judging.state.players["Боря"].score == 0
 
 
 # ==================================================================
-#  Изоляция между партиями (важно для конвертера банка)
+#  Изоляция
 # ==================================================================
 
 class TestStateIsolation:
 
     def test_used_flag_does_not_leak_into_bank(self, load_bank):
-        """`used` живёт в state.Cell, но не должно влиять на новые загрузки."""
         core = GameCore(load_bank)
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
@@ -470,14 +657,12 @@ class TestStateIsolation:
         core.apply(SelectResponder("Аня"))
         core.apply(Judge(True))
 
-        # если load_bank возвращает новые объекты — свежая загрузка чистая
         fresh = load_bank()
         for t in fresh:
             for c in t.cells:
                 assert c.used is False
 
     def test_two_cores_are_independent(self, load_bank):
-        """Два экземпляра GameCore не делят состояние."""
         c1 = GameCore(load_bank)
         c2 = GameCore(load_bank)
 
@@ -489,21 +674,16 @@ class TestStateIsolation:
 
 
 # ==================================================================
-#  Защитные проверки в _judge (см. правку в ответе про _judge)
+#  Защитные проверки в _judge
 # ==================================================================
 
 class TestJudgeGuards:
 
-    def test_judge_with_none_cell_raises_core_error_not_attribute_error(
-        self, core_in_judging
-    ):
-        """Если состояние повреждено (current_cell=None в фазе JUDGING) —
-        должно быть CoreError, а не AttributeError."""
+    def test_judge_with_none_cell_raises_core_error(self, core_in_judging):
         core_in_judging.state.current_cell = None
         state = core_in_judging.apply(Judge(True))
-        # ошибка попала в state, а не вылетела исключением
         assert state.error is not None
-        assert state.phase == Phase.JUDGING  # ничего не сломалось
+        assert state.phase == Phase.JUDGING
 
     def test_judge_with_none_responder_raises_core_error(self, core_in_judging):
         core_in_judging.state.current_responder = None
@@ -512,7 +692,6 @@ class TestJudgeGuards:
         assert state.phase == Phase.JUDGING
 
     def test_judge_with_missing_player_raises_core_error(self, core_in_judging):
-        """Если игрока удалили из state.players, но он «отвечает» — CoreError."""
         core_in_judging.state.players.pop("Аня")
         state = core_in_judging.apply(Judge(True))
         assert state.error is not None
@@ -526,7 +705,6 @@ class TestJudgeGuards:
 class TestMisc:
 
     def test_core_error_is_exception(self):
-        """CoreError наследуется от Exception (нужно для except CoreError)."""
         with pytest.raises(CoreError):
             raise CoreError("тест")
 
@@ -535,9 +713,9 @@ class TestMisc:
         assert core.state.players == {}
         assert core.state.themes == []
         assert core.state.error is None
+        assert core.state.wrong_responders == set()
 
     def test_core_constructor_does_not_call_load_bank(self):
-        """load_bank вызывается только в StartGame, не в __init__."""
         called = []
 
         def spy():
@@ -545,7 +723,7 @@ class TestMisc:
             return make_bank(("Тема", [100]))
 
         GameCore(spy)
-        assert called == []   # ещё не звали
+        assert called == []
 
     def test_load_bank_called_once_per_start(self):
         called = []

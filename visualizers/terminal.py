@@ -13,12 +13,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from commands import (
-    AddPlayer,
-    Judge,
-    Quit,
-    SelectCell,
-    SelectResponder,
-    StartGame,
+    AddPlayer, Judge, Quit, SelectCell, SelectResponder,
+    SkipQuestion, ContinueAfterAnswer, StartGame,
 )
 from state import Cell, GameState, Phase
 from visualizers.base import Visualizer
@@ -140,9 +136,13 @@ class TerminalVisualizer(Visualizer):
         print()
         print(f"  ┌─ {cell.theme} / {cell.value}")
         print(f"  │ Вопрос: {cell.question}")
-        if state.phase == Phase.JUDGING:
+        if state.phase in (Phase.JUDGING, Phase.ANSWER_SHOW):
             print(f"  │ Ответ:  {cell.answer}")
+        if state.phase == Phase.JUDGING:
             print(f"  │ Отвечает: {state.current_responder}")
+        if state.phase == Phase.ANSWER_SHOW and state.wrong_responders:
+            wrong = ", ".join(sorted(state.wrong_responders))
+            print(f"  │ Ошиблись: {wrong}")
         print("  └" + "─" * 50)
 
     def _draw_end(self, state: GameState) -> None:
@@ -161,11 +161,12 @@ class TerminalVisualizer(Visualizer):
         if state is None:
             return "> "
         return {
-            Phase.SETUP:    "Имя игрока ('start' — начать, Enter — выйти): ",
-            Phase.BOARD:    "Тема и стоимость (например '1 200'): ",
-            Phase.QUESTION: "Кто отвечает (номер или имя): ",
-            Phase.JUDGING:  "Ответ верный? (y/n): ",
-            Phase.END:      "Enter — выход: ",
+            Phase.SETUP:       "Имя игрока ('start' — начать, Enter — выйти): ",
+            Phase.BOARD:       "Тема и стоимость (например '1 200'): ",
+            Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
+            Phase.JUDGING:     "Ответ верный? (y/n): ",
+            Phase.ANSWER_SHOW: "Enter — далее: ",
+            Phase.END:         "Enter — выход: ",
         }.get(state.phase, "> ")
 
     # ==============================================================
@@ -186,6 +187,8 @@ class TerminalVisualizer(Visualizer):
             return self._parse_question(line, state)
         if phase == Phase.JUDGING:
             return self._parse_judging(line)
+        if phase == Phase.ANSWER_SHOW:
+            return self._parse_answer_show(line)
         if phase == Phase.END:
             return Quit()
         return None
@@ -215,26 +218,34 @@ class TerminalVisualizer(Visualizer):
         return SelectCell(themes[theme_idx].name, value)
 
     def _parse_question(self, line: str, state: GameState):
-        if not line:
-            return None
+        low = line.lower()
+        if low in ("skip", "s", "пропустить", ""):
+            return SkipQuestion()
+
+        available = [n for n in state.players
+                    if n not in state.wrong_responders]
 
         try:
             idx = int(line) - 1
         except ValueError:
             idx = None
 
-        players = state.players
         if idx is not None:
-            names = list(players)
-            if 0 <= idx < len(names):
-                return SelectResponder(names[idx])
-            self._warn(f"Нет игрока №{idx + 1}")
+            if 0 <= idx < len(available):
+                return SelectResponder(available[idx])
+            self._warn(f"Нет доступного игрока №{idx + 1}")
             return None
 
-        if line in players:
+        if line in available:
             return SelectResponder(line)
+        if line in state.wrong_responders:
+            self._warn(f"Игрок «{line}» уже отвечал неправильно")
+            return None
         self._warn(f"Нет игрока с именем «{line}»")
         return None
+
+    def _parse_answer_show(self, line: str):
+        return ContinueAfterAnswer()
 
     def _parse_judging(self, line: str):
         low = line.strip().lower()

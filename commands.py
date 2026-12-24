@@ -24,3 +24,13 @@ class Judge:
 @dataclass(frozen=True)
 class Quit:
     pass
+
+@dataclass(frozen=True)
+class SkipQuestion:
+    """Пропустить вопрос: никто не отвечает, показать ответ."""
+    pass
+
+@dataclass(frozen=True)
+class ContinueAfterAnswer:
+    """Перейти от показа ответа к следующей ячейке (или к концу партии)."""
+    pass

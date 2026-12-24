@@ -1,5 +1,8 @@
 from state import GameState, Phase, Player
-from commands import AddPlayer, StartGame, SelectCell, SelectResponder, Judge
+from commands import (
+    AddPlayer, StartGame, SelectCell, SelectResponder,
+    Judge, SkipQuestion, ContinueAfterAnswer,
+)
 
 
 class CoreError(Exception):
@@ -12,11 +15,13 @@ class GameCore:
         self._load_bank = load_bank    # callable() -> list[state.Theme]
         # один раз собираем словарь обработчиков
         self._handlers = {
-            AddPlayer:       self._add_player,
-            StartGame:       self._start_game,
-            SelectCell:      self._select_cell,
-            SelectResponder: self._select_responder,
-            Judge:           self._judge,
+            AddPlayer:           self._add_player,
+            StartGame:           self._start_game,
+            SelectCell:          self._select_cell,
+            SelectResponder:     self._select_responder,
+            Judge:               self._judge,
+            SkipQuestion:        self._skip_question,
+            ContinueAfterAnswer: self._continue_after_answer,
         }
 
     def apply(self, cmd) -> GameState:
@@ -70,6 +75,8 @@ class GameCore:
             raise CoreError("Эта ячейка уже сыграна")
         cell.used = True
         self.state.current_cell = cell
+        self.state.current_responder = None
+        self.state.wrong_responders.clear()
         self.state.phase = Phase.QUESTION
 
     def _select_responder(self, cmd: SelectResponder):
@@ -77,8 +84,20 @@ class GameCore:
             raise CoreError("Сейчас нет активного вопроса")
         if cmd.player not in self.state.players:
             raise CoreError(f"Игрока {cmd.player!r} нет")
+        if cmd.player in self.state.wrong_responders:
+            raise CoreError(f"Игрок {cmd.player!r} уже отвечал неправильно")
         self.state.current_responder = cmd.player
         self.state.phase = Phase.JUDGING
+
+    # ---- QUESTION → ANSWER_SHOW (пропуск) ----
+
+    def _skip_question(self, cmd: SkipQuestion):
+        if self.state.phase != Phase.QUESTION:
+            raise CoreError("Сейчас нельзя пропустить вопрос")
+        self.state.current_responder = None
+        self.state.phase = Phase.ANSWER_SHOW
+
+    # ---- JUDGING → BOARD / END / QUESTION / ANSWER_SHOW ----
 
     def _judge(self, cmd: Judge):
         if self.state.phase != Phase.JUDGING:
@@ -93,16 +112,39 @@ class GameCore:
         if player is None:
             raise CoreError(f"Игрок {responder!r} не найден")
 
-        delta = cell.value if cmd.correct else -cell.value
-        player.score += delta
+        if cmd.correct:
+            player.score += cell.value
+            self.state.current_cell = None
+            self.state.current_responder = None
+            self.state.wrong_responders.clear()
+            self.state.phase = (Phase.END if self.state.all_cells_used()
+                                else Phase.BOARD)
+            return
 
-        self.state.current_cell = None
+        # Ответ неверный
+        player.score -= cell.value
+        self.state.wrong_responders.add(responder)
         self.state.current_responder = None
 
-        if all(c.used for t in self.state.themes for c in t.cells):
-            self.state.phase = Phase.END
+        remaining = [n for n in self.state.players
+                     if n not in self.state.wrong_responders]
+        if remaining:
+            self.state.phase = Phase.QUESTION      # выбор следующего
         else:
-            self.state.phase = Phase.BOARD
+            self.state.phase = Phase.ANSWER_SHOW   # все ошиблись
+
+    # ---- ANSWER_SHOW → BOARD / END ----
+
+    def _continue_after_answer(self, cmd: ContinueAfterAnswer):
+        if self.state.phase != Phase.ANSWER_SHOW:
+            raise CoreError("Сейчас нечего продолжать")
+        self.state.current_cell = None
+        self.state.current_responder = None
+        self.state.wrong_responders.clear()
+        self.state.phase = (Phase.END if self.state.all_cells_used()
+                            else Phase.BOARD)
+
+    # ---- поиск ячейки ----
 
     def _find(self, theme, value):
         for t in self.state.themes:

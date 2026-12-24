@@ -17,11 +17,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from commands import (
-    AddPlayer,
-    Judge,
-    SelectCell,
-    SelectResponder,
-    StartGame,
+    AddPlayer, Judge, SelectCell, SelectResponder,
+    SkipQuestion, ContinueAfterAnswer, StartGame,
 )
 from state import GameState, Phase
 from visualizers.base import Visualizer
@@ -128,6 +125,8 @@ class GUIVisualizer(Visualizer):
             self._build_question_ui(state)
         elif state.phase == Phase.JUDGING:
             self._build_judging_ui(state)
+        elif state.phase == Phase.ANSWER_SHOW:
+            self._build_answer_show_ui(state)
         elif state.phase == Phase.END:
             self._build_end_ui(state)
 
@@ -233,47 +232,78 @@ class GUIVisualizer(Visualizer):
         if cell is None:
             return
 
-        tk.Label(
-            self.content,
-            text=f"{cell.theme} — {cell.value}",
-            font=("Arial", 16, "bold"),
-        ).pack(pady=(0, 10))
+        tk.Label(self.content, text=f"{cell.theme} — {cell.value}",
+                font=("Arial", 16, "bold")).pack(pady=(0, 10))
 
-        q_frame = tk.LabelFrame(
-            self.content, text="Вопрос", padx=10, pady=10,
-        )
+        q_frame = tk.LabelFrame(self.content, text="Вопрос", padx=10, pady=10)
         q_frame.pack(fill="x", pady=5)
-        tk.Label(
-            q_frame, text=cell.question,
-            font=("Arial", 18), wraplength=800,
-            justify="center",
-        ).pack()
+        tk.Label(q_frame, text=cell.question, font=("Arial", 18),
+                wraplength=800, justify="center").pack()
 
-        tk.Label(
-            self.content, text="Кто отвечает?",
-            font=("Arial", 12),
-        ).pack(pady=(20, 5))
+        if state.wrong_responders:
+            wrong = ", ".join(sorted(state.wrong_responders))
+            tk.Label(self.content, text=f"Уже отвечали неправильно: {wrong}",
+                    fg="#c0392b", font=("Arial", 11)).pack(pady=(10, 0))
+
+        available = [n for n in state.players
+                    if n not in state.wrong_responders]
+        if not available:
+            return   # страховка; ядро уже должно было перевести в ANSWER_SHOW
+
+        tk.Label(self.content, text="Кто отвечает?",
+                font=("Arial", 12)).pack(pady=(20, 5))
 
         initial = ""
         if state.error and self._responder_var is not None:
             initial = self._responder_var.get()
-        if not initial and state.players:
-            initial = next(iter(state.players))
+        if initial not in available:
+            initial = available[0]
         self._responder_var = tk.StringVar(value=initial)
 
-        ttk.Combobox(
-            self.content,
-            textvariable=self._responder_var,
-            values=list(state.players.keys()),
-            state="readonly",
-            font=("Arial", 12), width=30,
-        ).pack(pady=5)
+        ttk.Combobox(self.content, textvariable=self._responder_var,
+                    values=available, state="readonly",
+                    font=("Arial", 12), width=30).pack(pady=5)
 
-        tk.Button(
-            self.content, text="Ответить",
-            font=("Arial", 12, "bold"),
-            command=self._submit_responder,
-        ).pack(pady=10)
+        btn_frame = tk.Frame(self.content)
+        btn_frame.pack(pady=10)
+
+        tk.Button(btn_frame, text="Ответить", font=("Arial", 12, "bold"),
+                command=self._submit_responder).pack(side="left", padx=5)
+        tk.Button(btn_frame, text="Пропустить", font=("Arial", 12),
+                command=lambda: self._execute(SkipQuestion())
+                ).pack(side="left", padx=5)
+    
+    def _build_answer_show_ui(self, state: GameState) -> None:
+        cell = state.current_cell
+        if cell is None:
+            return
+
+        tk.Label(self.content, text=f"{cell.theme} — {cell.value}",
+                font=("Arial", 16, "bold")).pack(pady=(0, 10))
+
+        q_frame = tk.LabelFrame(self.content, text="Вопрос", padx=10, pady=10)
+        q_frame.pack(fill="x", pady=5)
+        tk.Label(q_frame, text=cell.question, font=("Arial", 16),
+                wraplength=800, justify="center").pack()
+
+        a_frame = tk.LabelFrame(self.content, text="Правильный ответ", padx=10, pady=10)
+        a_frame.pack(fill="x", pady=5)
+        tk.Label(a_frame, text=cell.answer, font=("Arial", 16, "bold"),
+                fg="#27ae60", wraplength=800, justify="center").pack()
+
+        if state.wrong_responders:
+            wrong = ", ".join(sorted(state.wrong_responders))
+            tk.Label(self.content, text=f"Ошиблись: {wrong}",
+                    fg="#c0392b", font=("Arial", 12)).pack(pady=10)
+        else:
+            tk.Label(self.content, text="Никто не попытался ответить",
+                    fg="#7f8c8d", font=("Arial", 12)).pack(pady=10)
+
+        tk.Button(self.content, text="Продолжить",
+                font=("Arial", 14, "bold"), bg="#3498db", fg="white",
+                padx=20, pady=10,
+                command=lambda: self._execute(ContinueAfterAnswer())
+                ).pack(pady=10)
 
     def _submit_responder(self) -> None:
         if self._responder_var is None:

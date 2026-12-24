@@ -43,16 +43,20 @@ class Phase(Enum):
         SETUP    ──StartGame────────►  BOARD
         BOARD    ──SelectCell───────►  QUESTION
         QUESTION ──SelectResponder──►  JUDGING
-        JUDGING  ──Judge────────────►  BOARD   (если остались ячейки)
-                                     END     (если ячейки кончились)
+        QUESTION ──SkipQuestion─────►  ANSWER_SHOW
+        UDGING   ──Judge(true)──────►  BOARD  / END
+        JUDGING  ──Judge(false)─────►  QUESTION  (есть ещё игроки)
+                                    ANSWER_SHOW  (все ошиблись)
+        ANSWER_SHOW ──ContinueAfterAnswer──► BOARD / END
 
     Обратных переходов нет: одна партия — один проход по доске.
     """
-    SETUP    = auto()   # набор игроков (add_player)
-    BOARD    = auto()   # ждём выбор ячейки (select_cell)
-    QUESTION = auto()   # показан вопрос, ждём отвечающего (select_responder)
-    JUDGING  = auto()   # отвечающий выбран, ждём вердикт (judge)
-    END      = auto()   # все ячейки сыграны
+    SETUP    = auto()     # набор игроков (add_player)
+    BOARD    = auto()     # ждём выбор ячейки (select_cell)
+    QUESTION = auto()     # показан вопрос, ждём отвечающего (select_responder)
+    JUDGING  = auto()     # отвечающий выбран, ждём вердикт (judge)
+    ANSWER_SHOW = auto()  # показ правильного ответа
+    END      = auto()     # все ячейки сыграны
 
 
 # ======================================================================
@@ -143,6 +147,7 @@ class GameState:
     phase: Phase = Phase.SETUP
     current_cell: Optional[Cell] = None
     current_responder: Optional[str] = None
+    wrong_responders: set[str] = field(default_factory=set)
     error: Optional[str] = None
 
     def all_cells_used(self) -> bool:
