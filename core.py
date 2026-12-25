@@ -1,10 +1,19 @@
-from state import GameState, Phase, Player
-from commands import (
-    AddPlayer, StartGame, SelectCell, SelectResponder,
-    Judge, SkipQuestion, ContinueAfterAnswer, SelectBank,
-)
+"""Игровое ядро «Своей игры»."""
+from __future__ import annotations
 
 from typing import Optional
+
+from commands import (
+    AddPlayer,
+    ContinueAfterAnswer,
+    Judge,
+    SelectBank,
+    SelectCell,
+    SelectResponder,
+    SkipQuestion,
+    StartGame,
+)
+from state import GameState, Phase, Player
 
 
 class CoreError(Exception):
@@ -14,7 +23,7 @@ class CoreError(Exception):
 class GameCore:
     def __init__(self, load_bank, default_bank_path: Optional[str] = None):
         self.state = GameState(bank_path=default_bank_path)
-        self._load_bank = load_bank    # callable(path: str | None) -> list[Theme]
+        self._load_bank = load_bank
         self._handlers = {
             AddPlayer:           self._add_player,
             StartGame:           self._start_game,
@@ -27,8 +36,6 @@ class GameCore:
         }
 
     def apply(self, cmd) -> GameState:
-        """Применить команду. Возвращает новое состояние.
-        Неверную команду не бросает — кладёт текст в state.error."""
         self.state.error = None
         handler = self._handlers.get(type(cmd))
         if handler is None:
@@ -40,7 +47,7 @@ class GameCore:
             self.state.error = str(e)
         return self.state
 
-    # ---- обработчики ----
+    # ---------------- SETUP ----------------
 
     def _add_player(self, cmd: AddPlayer):
         if self.state.phase != Phase.SETUP:
@@ -48,19 +55,6 @@ class GameCore:
         if cmd.name in self.state.players:
             raise CoreError(f"Игрок {cmd.name!r} уже существует")
         self.state.players[cmd.name] = Player(cmd.name)
-
-    def _select_bank(self, cmd: SelectBank):
-        if self.state.phase != Phase.SETUP:
-            raise CoreError("Менять банк можно только до старта игры")
-        try:
-            themes = self._load_bank(cmd.path)
-        except CoreError:
-            raise
-        except Exception as e:
-            raise CoreError(f"Не удалось загрузить банк {cmd.path}: {e}")
-        if not themes:
-            raise CoreError(f"Банк {cmd.path} пуст")
-        self.state.bank_path = cmd.path
 
     def _start_game(self, cmd: StartGame):
         if self.state.phase != Phase.SETUP:
@@ -78,6 +72,21 @@ class GameCore:
         self.state.themes = themes
         self.state.phase = Phase.BOARD
 
+    def _select_bank(self, cmd: SelectBank):
+        if self.state.phase != Phase.SETUP:
+            raise CoreError("Менять банк можно только до старта игры")
+        try:
+            themes = self._load_bank(cmd.path)
+        except CoreError:
+            raise
+        except Exception as e:
+            raise CoreError(f"Не удалось загрузить банк {cmd.path}: {e}")
+        if not themes:
+            raise CoreError(f"Банк {cmd.path} пуст")
+        self.state.bank_path = cmd.path
+
+    # ---------------- BOARD ----------------
+
     def _select_cell(self, cmd: SelectCell):
         if self.state.phase != Phase.BOARD:
             raise CoreError("Сейчас нельзя выбирать ячейку")
@@ -88,32 +97,35 @@ class GameCore:
         self.state.current_cell = cell
         self.state.current_responder = None
         self.state.wrong_responders.clear()
-        self.state.phase = Phase.QUESTION
+        # Кот в мешке — сначала выбираем «жертву», потом объявляем вопрос
+        self.state.phase = (Phase.CAT_SELECT if cell.cat_in_bag
+                            else Phase.QUESTION)
+
+    # ---------------- QUESTION / CAT_SELECT ----------------
 
     def _select_responder(self, cmd: SelectResponder):
-        if self.state.phase != Phase.QUESTION:
+        if self.state.phase not in (Phase.QUESTION, Phase.CAT_SELECT):
             raise CoreError("Сейчас нет активного вопроса")
         if cmd.player not in self.state.players:
             raise CoreError(f"Игрока {cmd.player!r} нет")
-        if cmd.player in self.state.wrong_responders:
+        if self.state.phase == Phase.QUESTION and \
+                cmd.player in self.state.wrong_responders:
             raise CoreError(f"Игрок {cmd.player!r} уже отвечал неправильно")
         self.state.current_responder = cmd.player
         self.state.phase = Phase.JUDGING
 
-    # ---- QUESTION → ANSWER_SHOW (пропуск) ----
-
     def _skip_question(self, cmd: SkipQuestion):
+        # Skip запрещён в CAT_SELECT — там «жертву» уже назначить нельзя пропустить
         if self.state.phase != Phase.QUESTION:
             raise CoreError("Сейчас нельзя пропустить вопрос")
         self.state.current_responder = None
         self.state.phase = Phase.ANSWER_SHOW
 
-    # ---- JUDGING → BOARD / END / QUESTION / ANSWER_SHOW ----
+    # ---------------- JUDGING ----------------
 
     def _judge(self, cmd: Judge):
         if self.state.phase != Phase.JUDGING:
             raise CoreError("Сейчас некому засчитывать ответ")
-
         cell = self.state.current_cell
         responder = self.state.current_responder
         if cell is None or responder is None:
@@ -123,8 +135,11 @@ class GameCore:
         if player is None:
             raise CoreError(f"Игрок {responder!r} не найден")
 
-        if cmd.correct:
-            player.score += cell.value
+        delta = cell.value if cmd.correct else -cell.value
+        player.score += delta
+
+        # --- Кот в мешке: раунд заканчивается сразу после ответа ---
+        if cell.cat_in_bag:
             self.state.current_cell = None
             self.state.current_responder = None
             self.state.wrong_responders.clear()
@@ -132,19 +147,25 @@ class GameCore:
                                 else Phase.BOARD)
             return
 
-        # Ответ неверный
-        player.score -= cell.value
+        # --- Обычный вопрос ---
+        if cmd.correct:
+            self.state.current_cell = None
+            self.state.current_responder = None
+            self.state.wrong_responders.clear()
+            self.state.phase = (Phase.END if self.state.all_cells_used()
+                                else Phase.BOARD)
+            return
+
+        # Неверный ответ — другие игроки могут попробовать
         self.state.wrong_responders.add(responder)
         self.state.current_responder = None
 
         remaining = [n for n in self.state.players
                      if n not in self.state.wrong_responders]
-        if remaining:
-            self.state.phase = Phase.QUESTION      # выбор следующего
-        else:
-            self.state.phase = Phase.ANSWER_SHOW   # все ошиблись
+        self.state.phase = (Phase.QUESTION if remaining
+                            else Phase.ANSWER_SHOW)
 
-    # ---- ANSWER_SHOW → BOARD / END ----
+    # ---------------- ANSWER_SHOW ----------------
 
     def _continue_after_answer(self, cmd: ContinueAfterAnswer):
         if self.state.phase != Phase.ANSWER_SHOW:
@@ -155,7 +176,7 @@ class GameCore:
         self.state.phase = (Phase.END if self.state.all_cells_used()
                             else Phase.BOARD)
 
-    # ---- поиск ячейки ----
+    # ---------------- search ----------------
 
     def _find(self, theme, value):
         for t in self.state.themes:

@@ -39,21 +39,29 @@ from state import Cell, Phase, Theme
 # ======================================================================
 
 def make_bank(*themes) -> List[Theme]:
-    """Фабрика банка. Каждая тема — (name, [values]).
+    """Фабрика банка. Каждая тема — либо (name, [values]),
+    либо (name, [values], {cat_in_bag_values}).
 
-    Возвращает готовый list[state.Theme] — можно передать прямо
-    в GameCore через `bank_loader(...)` или использовать в фикстурах.
+    Примеры:
+        make_bank(("Космос", [100, 200]))
+        make_bank(("Космос", [100, 200], {200}))  # 200 — кот в мешке
     """
     result = []
-    for name, values in themes:
+    for item in themes:
+        if len(item) == 2:
+            name, values = item
+            cat_values: set[int] = set()
+        else:
+            name, values, cat_values = item
+            cat_values = set(cat_values)
         cells = [
             Cell(theme=name, value=v,
-                 question=f"Q{v}", answer=f"A{v}")
+                 question=f"Q{v}", answer=f"A{v}",
+                 cat_in_bag=(v in cat_values))
             for v in values
         ]
         result.append(Theme(name=name, cells=cells))
     return result
-
 
 def bank_loader(*themes) -> Callable[[Optional[str]], List[Theme]]:
     """Возвращает callable(path=None) -> list[Theme] для GameCore.
@@ -740,3 +748,156 @@ class TestMisc:
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         assert len(called) == 1
+
+# ======================================================================
+#  Кот в мешке
+# ======================================================================
+
+class TestCatInBag:
+
+    def _core_with_cat(self, theme="Космос", values=(100, 200),
+                       cat_values=(200,)):
+        """Ядро с банком, где указанная стоимость — кот в мешке."""
+        return GameCore(bank_loader(
+            (theme, list(values), set(cat_values))
+        ))
+
+    def test_select_cat_cell_goes_to_cat_select_phase(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))          # кот в мешке
+        assert core.state.phase == Phase.CAT_SELECT
+        assert core.state.current_cell is not None
+        assert core.state.current_cell.value == 200
+        assert core.state.current_cell.cat_in_bag is True
+        assert core.state.current_responder is None
+        assert core.state.wrong_responders == set()
+
+    def test_select_normal_cell_goes_to_question_phase(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 100))          # обычная
+        assert core.state.phase == Phase.QUESTION
+
+    def test_skip_not_allowed_in_cat_select(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))          # → CAT_SELECT
+        core.apply(SkipQuestion())
+        assert core.state.error is not None
+        assert core.state.phase == Phase.CAT_SELECT    # осталась там же
+
+    def test_select_cell_not_allowed_in_cat_select(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectCell("Космос", 100))          # попытка выбрать ещё
+        assert core.state.error is not None
+        assert core.state.phase == Phase.CAT_SELECT
+
+    def test_select_responder_in_cat_select_goes_to_judging(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))          # → CAT_SELECT
+        core.apply(SelectResponder("Боря"))            # назначаем жертву
+        assert core.state.phase == Phase.JUDGING
+        assert core.state.current_responder == "Боря"
+
+    def test_unknown_responder_in_cat_select_rejected(self):
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectResponder("Вася"))
+        assert core.state.error is not None
+        assert core.state.phase == Phase.CAT_SELECT
+
+    def test_correct_answer_in_cat_bag_adds_points_and_returns_to_board(self):
+        core = self._core_with_cat(values=(100, 200, 300), cat_values=(200,))
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectResponder("Боря"))
+        core.apply(Judge(True))                        # Боря +200
+        assert core.state.phase == Phase.BOARD
+        assert core.state.players["Боря"].score == 200
+        assert core.state.players["Аня"].score == 0
+        assert core.state.current_cell is None
+        assert core.state.wrong_responders == set()
+
+    def test_wrong_answer_in_cat_bag_subtracts_points_and_returns_to_board(self):
+        """В отличие от обычного вопроса — сразу BOARD, без QUESTION для
+        остальных игроков."""
+        core = self._core_with_cat(values=(100, 200, 300), cat_values=(200,))
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))                       # Аня -200
+        assert core.state.phase == Phase.BOARD         # НЕ QUESTION
+        assert core.state.players["Аня"].score == -200
+        assert core.state.players["Боря"].score == 0
+        assert core.state.wrong_responders == set()
+
+    def test_cat_in_bag_last_cell_goes_to_end(self):
+        core = GameCore(bank_loader(("Тема", [100], {100})))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.CAT_SELECT
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.END
+
+    def test_cat_in_bag_wrong_on_last_cell_also_goes_to_end(self):
+        core = GameCore(bank_loader(("Тема", [100], {100})))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))
+        assert core.state.phase == Phase.END
+        assert core.state.players["Аня"].score == -100
+
+    def test_cat_in_bag_responder_can_be_any_player(self):
+        """В CAT_SELECT игрок не может быть «уже отвечавшим» — все доступны."""
+        core = self._core_with_cat()
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(AddPlayer("Вася"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Космос", 200))
+        core.apply(SelectResponder("Вася"))
+        assert core.state.phase == Phase.JUDGING
+        assert core.state.current_responder == "Вася"
+
+    def test_after_cat_in_bag_normal_questions_unchanged(self):
+        """После кота в мешке обычная механика остаётся обычной."""
+        core = self._core_with_cat(values=(100, 200, 300), cat_values=(100,))
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+
+        # кот в мешке 100 → Боря отвечает неверно → -100 → BOARD
+        core.apply(SelectCell("Космос", 100))
+        core.apply(SelectResponder("Боря"))
+        core.apply(Judge(False))
+        assert core.state.phase == Phase.BOARD
+        assert core.state.players["Боря"].score == -100
+
+        # обычный 200 → Аня неверно → -200 → QUESTION (Боря может)
+        core.apply(SelectCell("Космос", 200))
+        assert core.state.phase == Phase.QUESTION
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))
+        assert core.state.phase == Phase.QUESTION
+        assert core.state.wrong_responders == {"Аня"}

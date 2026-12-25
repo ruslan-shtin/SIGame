@@ -127,17 +127,32 @@ class TerminalVisualizer(Visualizer):
         print("═" * 60)
 
     def _draw_board(self, state: GameState) -> None:
-        print()
-        for i, theme in enumerate(state.themes, 1):
-            cells = "  ".join(
-                f"[{c.value}]" if not c.used else "  —  "
-                for c in theme.cells
-            )
-            print(f"  {i}. {theme.name:<18} {cells}")
+            print()
+            for i, theme in enumerate(state.themes, 1):
+                parts = []
+                for c in theme.cells:
+                    if c.used:
+                        parts.append("  —  ")
+                    elif c.cat_in_bag:
+                        parts.append(f"[{c.value}★]")     # ★ (U+2605) — BMP
+                    else:
+                        parts.append(f"[{c.value}]")
+                print(f"  {i}. {theme.name:<18} " + "  ".join(parts))
 
     def _draw_question(self, cell: Cell, state: GameState) -> None:
         print()
-        print(f"  ┌─ {cell.theme} / {cell.value}")
+        if state.phase == Phase.CAT_SELECT:
+            print(f"  ┌─ {cell.theme} / {cell.value}")
+            print("  │")
+            print("  │   КОТ В МЕШКЕ!")
+            print("  │")
+            print("  │   Выберите игрока, которому придётся отвечать.")
+            print("  │   Отказаться нельзя!")
+            print("  └" + "─" * 50)
+            return
+
+        print(f"  ┌─ {cell.theme} / {cell.value}" +
+            ("  [КОТ В МЕШКЕ]" if cell.cat_in_bag else ""))
         print(f"  │ Вопрос: {cell.question}")
         if state.phase in (Phase.JUDGING, Phase.ANSWER_SHOW):
             print(f"  │ Ответ:  {cell.answer}")
@@ -168,6 +183,7 @@ class TerminalVisualizer(Visualizer):
                             "'bank <путь>' — выбрать банк, Enter — выйти: ",
             Phase.BOARD:       "Тема и стоимость (например '1 200'): ",
             Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
+            Phase.CAT_SELECT:  "КОТ В МЕШКЕ! Кто отвечает (номер или имя): ",
             Phase.JUDGING:     "Ответ верный? (y/n): ",
             Phase.ANSWER_SHOW: "Enter — далее: ",
             Phase.END:         "Enter — выход: ",
@@ -187,7 +203,7 @@ class TerminalVisualizer(Visualizer):
             return self._parse_setup(line)
         if phase == Phase.BOARD:
             return self._parse_board(line, state)
-        if phase == Phase.QUESTION:
+        if phase in (Phase.QUESTION, Phase.CAT_SELECT):
             return self._parse_question(line, state)
         if phase == Phase.JUDGING:
             return self._parse_judging(line)
@@ -233,8 +249,14 @@ class TerminalVisualizer(Visualizer):
 
     def _parse_question(self, line: str, state: GameState):
         low = line.lower()
-        if low in ("skip", "s", "пропустить", ""):
+
+        # Skip разрешён только в QUESTION, не в CAT_SELECT
+        if state.phase == Phase.QUESTION and low in ("skip", "s", "пропустить", ""):
             return SkipQuestion()
+
+        if not line and state.phase == Phase.CAT_SELECT:
+            self._warn("Нужно выбрать игрока — отказаться нельзя")
+            return None
 
         available = [n for n in state.players
                     if n not in state.wrong_responders]

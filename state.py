@@ -54,6 +54,7 @@ class Phase(Enum):
     SETUP    = auto()     # набор игроков (add_player)
     BOARD    = auto()     # ждём выбор ячейки (select_cell)
     QUESTION = auto()     # показан вопрос, ждём отвечающего (select_responder)
+    CAT_SELECT  = auto()   # «кот в мешке»: назначаем «жертву» до объявления вопроса
     JUDGING  = auto()     # отвечающий выбран, ждём вердикт (judge)
     ANSWER_SHOW = auto()  # показ правильного ответа
     END      = auto()     # все ячейки сыграны
@@ -95,6 +96,7 @@ class Cell:
     question: str
     answer: str
     used: bool = False
+    cat_in_bag: bool = False
 
 
 @dataclass

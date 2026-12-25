@@ -127,6 +127,8 @@ class GUIVisualizer(Visualizer):
             self._build_board_ui(state)
         elif state.phase == Phase.QUESTION:
             self._build_question_ui(state)
+        elif state.phase == Phase.CAT_SELECT:
+            self._build_cat_select_ui(state)
         elif state.phase == Phase.JUDGING:
             self._build_judging_ui(state)
         elif state.phase == Phase.ANSWER_SHOW:
@@ -228,9 +230,12 @@ class GUIVisualizer(Visualizer):
             # дальше — ячейки этой темы: 100, 200, 300, ...
             for col, cell in enumerate(theme.cells, start=1):
                 used = cell.used
+                text = str(cell.value) if not used else "—"
+                if cell.cat_in_bag and not used:
+                    text = f"{cell.value} ★"
                 tk.Button(
                     board,
-                    text=str(cell.value) if not used else "—",
+                    text=text,
                     font=("Arial", 16, "bold"),
                     width=10, height=3,
                     state="disabled" if used else "normal",
@@ -353,6 +358,66 @@ class GUIVisualizer(Visualizer):
                 command=lambda: self._execute(ContinueAfterAnswer())
                 ).pack(pady=10)
 
+    def _build_cat_select_ui(self, state: GameState) -> None:
+        """Панель «кот в мешке»: назначаем «жертву» до объявления вопроса."""
+        cell = state.current_cell
+        if cell is None:
+            return
+
+        tk.Label(self.content, text="КОТ В МЕШКЕ",
+                font=("Arial", 22, "bold"),
+                fg="#e67e22").pack(pady=(0, 10))
+
+        tk.Label(self.content, text=f"{cell.theme} — {cell.value}",
+                font=("Arial", 16, "bold")).pack(pady=5)
+
+        tk.Label(self.content,
+                text="Выберите игрока, которому придётся отвечать.\n"
+                    "Отказаться нельзя!",
+                font=("Arial", 12), fg="#7f8c8d",
+                justify="center").pack(pady=10)
+
+        all_players = list(state.players)   # все игроки — жертва ещё не выбрана
+
+        if len(state.players) < 6:
+            players_frame = tk.Frame(self.content)
+            players_frame.pack(pady=10)
+
+            numbered: list[tuple[int, str]] = []
+            for i, name in enumerate(all_players, start=1):
+                tk.Button(
+                    players_frame,
+                    text=f"[{i}] ● {name}",
+                    font=("Arial", 12, "bold"),
+                    width=16, height=2,
+                    bg="#e67e22", fg="white",
+                    activebackground="#d35400",
+                    command=lambda n=name: self._execute(SelectResponder(n)),
+                ).pack(side="left", padx=4)
+                numbered.append((i, name))
+
+            tk.Label(self.content,
+                    text="Клавиши 1–5: номер игрока в списке",
+                    fg="#7f8c8d", font=("Arial", 10)).pack()
+
+            self._bind_number_keys(numbered)
+
+        else:
+            initial = ""
+            if state.error and self._responder_var is not None:
+                initial = self._responder_var.get()
+            if initial not in all_players:
+                initial = all_players[0]
+            self._responder_var = tk.StringVar(value=initial)
+
+            ttk.Combobox(self.content, textvariable=self._responder_var,
+                        values=all_players, state="readonly",
+                        font=("Arial", 12), width=30).pack(pady=5)
+
+            tk.Button(self.content, text="Назначить",
+                    font=("Arial", 12, "bold"),
+                    command=self._submit_responder).pack(pady=5)
+
     def _submit_responder(self) -> None:
         if self._responder_var is None:
             return
@@ -389,6 +454,12 @@ class GUIVisualizer(Visualizer):
         cell = state.current_cell
         if cell is None:
             return
+
+        title = f"{cell.theme} — {cell.value}"
+        if cell.cat_in_bag:
+            title += "  [КОТ В МЕШКЕ]"
+        tk.Label(self.content, text=title,
+                font=("Arial", 16, "bold")).pack(pady=(0, 10))
 
         tk.Label(
             self.content,

@@ -29,6 +29,7 @@ class Cell:
     value: int
     question: str = ""
     answer: str = ""
+    cat_in_bag: bool = False
 
 
 @dataclass
@@ -64,8 +65,12 @@ class QuestionBank:
         self.themes = [
             Theme(
                 name=t["name"],
-                cells=[Cell(c["value"], c.get("question", ""), c.get("answer", ""))
-                       for c in t.get("cells", [])]
+                cells=[Cell(
+                    c["value"], 
+                    c.get("question", ""), 
+                    c.get("answer", ""),
+                    cat_in_bag=c.get("cat_in_bag", False),
+                    ) for c in t.get("cells", [])]
             )
             for t in data.get("themes", [])
         ]
@@ -159,7 +164,8 @@ class QuestionBank:
     def edit_cell(self, theme_name: str, value: int, *,
                   new_value: Optional[int] = None,
                   new_question: Optional[str] = None,
-                  new_answer: Optional[str] = None) -> Cell:
+                  new_answer: Optional[str] = None,
+                  new_cat_in_bag: Optional[bool] = None) -> Cell:
         """`None` = не трогать поле. Пустая строка — очистить текст."""
         cell = self.get_cell(theme_name, value)
         theme = self.get_theme(theme_name)
@@ -175,6 +181,8 @@ class QuestionBank:
             cell.question = new_question
         if new_answer is not None:
             cell.answer = new_answer
+        if new_cat_in_bag is not None:
+            cell.cat_in_bag = new_cat_in_bag
 
         theme.cells.sort(key=lambda c: c.value)
         return cell
@@ -185,12 +193,20 @@ from state import Theme as StateTheme, Cell as StateCell
 def to_state_themes(bank_themes) -> list[StateTheme]:
     """BankTheme → state.Theme. Возвращает НОВЫЕ объекты с used=False,
     так что мутации в игре не портят банк."""
+    from state import Theme as StateTheme, Cell as StateCell
+
     return [
         StateTheme(
             name=t.name,
-            cells=[StateCell(theme=t.name, value=c.value,
-                             question=c.question, answer=c.answer)
-                   for c in t.cells],
+            cells=[
+                StateCell(
+                    theme=t.name, 
+                    value=c.value,
+                    question=c.question, 
+                    answer=c.answer,
+                    cat_in_bag=getattr(c, "cat_in_bag", False),
+                )
+                for c in t.cells],
         )
         for t in bank_themes
     ]

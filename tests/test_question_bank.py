@@ -145,6 +145,16 @@ class TestIO:
         assert cell.question == ""
         assert cell.answer == ""
 
+    def test_load_default_cat_in_bag_is_false(self, bank_path):
+        """Старые банки без поля cat_in_bag должны читаться как cat_in_bag=False."""
+        bank_path.write_text(json.dumps({
+            "themes": [{"name": "Т", "cells": [
+                {"value": 100, "question": "Q", "answer": "A"},
+            ]}]
+        }, ensure_ascii=False), encoding="utf-8")
+        b = QuestionBank(bank_path)
+        assert b.themes[0].cells[0].cat_in_bag is False
+
 
 # ==================================================================
 #  Запросы
@@ -446,6 +456,17 @@ class TestToStateThemes:
         assert original_cell.question == "Ближайшая звезда"
         # у bank-ячейки нет поля used
         assert not hasattr(original_cell, "used")
+
+    def test_cat_in_bag_preserved(self, bank):
+        bank.add_theme("Тема", [100, 200])
+        # 100 делаем котом в мешке через edit_cell
+        bank.edit_cell("Тема", 100, new_cat_in_bag=True)
+
+        from question_bank import to_state_themes
+        result = to_state_themes(bank.themes)
+        cells = {c.value: c for c in result[0].cells}
+        assert cells[100].cat_in_bag is True
+        assert cells[200].cat_in_bag is False
 
 
 # ==================================================================
