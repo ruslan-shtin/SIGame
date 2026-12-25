@@ -200,15 +200,18 @@ class GUIVisualizer(Visualizer):
         board = tk.Frame(self.content)
         board.pack(expand=True)
 
-        for col, theme in enumerate(state.themes):
+        for row, theme in enumerate(state.themes):
+            # первая колонка — название темы
             tk.Label(
                 board, text=theme.name,
                 font=("Arial", 14, "bold"),
                 bg="#3498db", fg="white",
                 padx=15, pady=10,
-            ).grid(row=0, column=col, padx=3, pady=3, sticky="ew")
+                width=15, anchor="w",
+            ).grid(row=row, column=0, padx=3, pady=3, sticky="we")
 
-            for row, cell in enumerate(theme.cells, start=1):
+            # дальше — ячейки этой темы: 100, 200, 300, ...
+            for col, cell in enumerate(theme.cells, start=1):
                 used = cell.used
                 tk.Button(
                     board,
@@ -220,7 +223,7 @@ class GUIVisualizer(Visualizer):
                     fg="white" if not used else "#7f8c8d",
                     activebackground="#e67e22",
                     command=(lambda t=theme.name, v=cell.value:
-                             self._execute(SelectCell(t, v))),
+                            self._execute(SelectCell(t, v))),
                 ).grid(row=row, column=col, padx=3, pady=3)
 
     # ==============================================================
@@ -242,36 +245,54 @@ class GUIVisualizer(Visualizer):
 
         if state.wrong_responders:
             wrong = ", ".join(sorted(state.wrong_responders))
-            tk.Label(self.content, text=f"Уже отвечали неправильно: {wrong}",
+            tk.Label(self.content,
+                    text=f"Уже отвечали неправильно: {wrong}",
                     fg="#c0392b", font=("Arial", 11)).pack(pady=(10, 0))
 
         available = [n for n in state.players
                     if n not in state.wrong_responders]
         if not available:
-            return   # страховка; ядро уже должно было перевести в ANSWER_SHOW
+            return   # страховка; ядро уже перевело бы в ANSWER_SHOW
 
         tk.Label(self.content, text="Кто отвечает?",
                 font=("Arial", 12)).pack(pady=(20, 5))
 
-        initial = ""
-        if state.error and self._responder_var is not None:
-            initial = self._responder_var.get()
-        if initial not in available:
-            initial = available[0]
-        self._responder_var = tk.StringVar(value=initial)
+        # --- выбор способа показа ---
+        if len(state.players) < 6:
+            # условные иконки-кнопки
+            players_frame = tk.Frame(self.content)
+            players_frame.pack(pady=10)
+            for name in available:
+                tk.Button(
+                    players_frame,
+                    text=f"● {name}",
+                    font=("Arial", 12, "bold"),
+                    width=14, height=2,
+                    bg="#3498db", fg="white",
+                    activebackground="#2980b9",
+                    command=lambda n=name: self._execute(SelectResponder(n)),
+                ).pack(side="left", padx=4)
+        else:
+            # выпадающий список + кнопка «Ответить»
+            initial = ""
+            if state.error and self._responder_var is not None:
+                initial = self._responder_var.get()
+            if initial not in available:
+                initial = available[0]
+            self._responder_var = tk.StringVar(value=initial)
 
-        ttk.Combobox(self.content, textvariable=self._responder_var,
-                    values=available, state="readonly",
-                    font=("Arial", 12), width=30).pack(pady=5)
+            ttk.Combobox(self.content, textvariable=self._responder_var,
+                        values=available, state="readonly",
+                        font=("Arial", 12), width=30).pack(pady=5)
 
-        btn_frame = tk.Frame(self.content)
-        btn_frame.pack(pady=10)
+            tk.Button(self.content, text="Ответить",
+                    font=("Arial", 12, "bold"),
+                    command=self._submit_responder).pack(pady=5)
 
-        tk.Button(btn_frame, text="Ответить", font=("Arial", 12, "bold"),
-                command=self._submit_responder).pack(side="left", padx=5)
-        tk.Button(btn_frame, text="Пропустить", font=("Arial", 12),
+        # «Пропустить» — всегда, независимо от способа выбора
+        tk.Button(self.content, text="Пропустить", font=("Arial", 12),
                 command=lambda: self._execute(SkipQuestion())
-                ).pack(side="left", padx=5)
+                ).pack(pady=10)
     
     def _build_answer_show_ui(self, state: GameState) -> None:
         cell = state.current_cell
