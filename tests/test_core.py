@@ -12,9 +12,12 @@
   * ошибки загрузки банка
   * граничные случаи (последняя ячейка, отрицательный счёт, guard'ы в _judge)
 
-Тесты НЕ требуют ни UI, ни файлов — банк подсовывается функцией-заглушкой.
+Тесты НЕ требуют ни UI, ни файлов — банк подсовывается фабрикой
+`bank_loader(...)` (см. ниже) или фикстурой `load_bank`.
 """
 from __future__ import annotations
+
+from typing import Callable, List, Optional
 
 import pytest
 
@@ -31,30 +34,50 @@ from core import CoreError, GameCore
 from state import Cell, Phase, Theme
 
 
-# ==================================================================
-#  Фикстуры
-# ==================================================================
+# ======================================================================
+#  Фабрики и фикстуры
+# ======================================================================
 
-def make_bank(*themes) -> list[Theme]:
-    """Фабрика банка. Каждая тема — (name, [values])."""
+def make_bank(*themes) -> List[Theme]:
+    """Фабрика банка. Каждая тема — (name, [values]).
+
+    Возвращает готовый list[state.Theme] — можно передать прямо
+    в GameCore через `bank_loader(...)` или использовать в фикстурах.
+    """
     result = []
     for name, values in themes:
-        cells = [Cell(theme=name, value=v,
-                      question=f"Q{v}", answer=f"A{v}")
-                 for v in values]
+        cells = [
+            Cell(theme=name, value=v,
+                 question=f"Q{v}", answer=f"A{v}")
+            for v in values
+        ]
         result.append(Theme(name=name, cells=cells))
     return result
 
 
+def bank_loader(*themes) -> Callable[[Optional[str]], List[Theme]]:
+    """Возвращает callable(path=None) -> list[Theme] для GameCore.
+
+    Заменяет локальные ``def bank(path=None): return make_bank(...)``
+    в тестах. Одна точка правки при изменении сигнатуры load_bank:
+    достаточно поправить эту функцию — все тесты, использующие
+    bank_loader, продолжат работать.
+    """
+    def _load(path: Optional[str] = None) -> List[Theme]:
+        return make_bank(*themes)
+    return _load
+
+
 @pytest.fixture
 def load_bank():
-    """Банк из двух тем: Космос (100, 200, 300) и Лудка (100)."""
-    def _load():
-        return make_bank(
-            ("Космос", [100, 200, 300]),
-            ("Лудка", [100]),
-        )
-    return _load
+    """Банк из двух тем: Космос (100, 200, 300) и Лудка (100).
+
+    Возвращает callable(path=None) — как и требует GameCore.
+    """
+    return bank_loader(
+        ("Космос", [100, 200, 300]),
+        ("Лудка", [100]),
+    )
 
 
 @pytest.fixture
@@ -92,9 +115,9 @@ def core_in_judging(core_in_question):
     return core_in_question
 
 
-# ==================================================================
+# ======================================================================
 #  Контракт apply()
-# ==================================================================
+# ======================================================================
 
 class TestApplyContract:
 
@@ -126,9 +149,9 @@ class TestApplyContract:
         assert core.state.phase == Phase.BOARD
 
 
-# ==================================================================
+# ======================================================================
 #  SETUP: add_player
-# ==================================================================
+# ======================================================================
 
 class TestAddPlayer:
 
@@ -156,9 +179,9 @@ class TestAddPlayer:
         assert "Вася" not in core_with_players.state.players
 
 
-# ==================================================================
+# ======================================================================
 #  SETUP → BOARD: start_game
-# ==================================================================
+# ======================================================================
 
 class TestStartGame:
 
@@ -190,14 +213,14 @@ class TestStartGame:
                 assert c.used is False
 
 
-# ==================================================================
+# ======================================================================
 #  start_game: ошибки загрузки банка
-# ==================================================================
+# ======================================================================
 
 class TestStartGameBankErrors:
 
     def test_bank_exception_becomes_core_error(self):
-        def broken_bank():
+        def broken_bank(path=None):
             raise ValueError("битый JSON")
 
         core = GameCore(broken_bank)
@@ -208,7 +231,7 @@ class TestStartGameBankErrors:
         assert core.state.phase == Phase.SETUP
 
     def test_empty_bank_rejected(self):
-        core = GameCore(lambda: [])
+        core = GameCore(lambda path=None: [])
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         assert core.state.error is not None
@@ -216,7 +239,7 @@ class TestStartGameBankErrors:
         assert core.state.phase == Phase.SETUP
 
     def test_missing_file_becomes_core_error(self):
-        def missing_bank():
+        def missing_bank(path=None):
             raise FileNotFoundError("data/bank.json")
 
         core = GameCore(missing_bank)
@@ -226,9 +249,9 @@ class TestStartGameBankErrors:
         assert core.state.phase == Phase.SETUP
 
 
-# ==================================================================
+# ======================================================================
 #  BOARD → QUESTION: select_cell
-# ==================================================================
+# ======================================================================
 
 class TestSelectCell:
 
@@ -279,9 +302,9 @@ class TestSelectCell:
         assert core_in_board.state.wrong_responders == set()
 
 
-# ==================================================================
+# ======================================================================
 #  QUESTION → JUDGING: select_responder
-# ==================================================================
+# ======================================================================
 
 class TestSelectResponder:
 
@@ -313,9 +336,9 @@ class TestSelectResponder:
         assert core_in_judging.state.phase == Phase.QUESTION
 
 
-# ==================================================================
+# ======================================================================
 #  JUDGING → BOARD / QUESTION / ANSWER_SHOW / END
-# ==================================================================
+# ======================================================================
 
 class TestJudgeBasics:
 
@@ -363,9 +386,9 @@ class TestJudgeBasics:
         assert core_in_judging.state.players["Аня"].score == 100
 
 
-# ==================================================================
+# ======================================================================
 #  Повторные попытки после неправильного ответа
-# ==================================================================
+# ======================================================================
 
 class TestMultipleAnswers:
 
@@ -393,9 +416,8 @@ class TestMultipleAnswers:
         assert core_in_judging.state.current_cell is not None
 
     def test_single_player_wrong_goes_to_answer_show(self):
-        def bank():
-            return make_bank(("Тема", [100]))
-        core = GameCore(bank)
+        """Один игрок ошибается — сразу ANSWER_SHOW, без QUESTION."""
+        core = GameCore(bank_loader(("Тема", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         core.apply(SelectCell("Тема", 100))
@@ -412,9 +434,9 @@ class TestMultipleAnswers:
         assert core_in_judging.state.wrong_responders == {"Аня", "Боря"}
 
 
-# ==================================================================
+# ======================================================================
 #  Пропуск вопроса
-# ==================================================================
+# ======================================================================
 
 class TestSkipQuestion:
 
@@ -448,9 +470,9 @@ class TestSkipQuestion:
         assert core_in_judging.state.wrong_responders == {"Аня"}
 
 
-# ==================================================================
+# ======================================================================
 #  ANSWER_SHOW → BOARD / END
-# ==================================================================
+# ======================================================================
 
 class TestContinueAfterAnswer:
 
@@ -479,16 +501,14 @@ class TestContinueAfterAnswer:
         assert core_in_judging.state.wrong_responders == set()
 
 
-# ==================================================================
+# ======================================================================
 #  Фаза END
-# ==================================================================
+# ======================================================================
 
 class TestEndPhase:
 
     def test_end_when_all_cells_used_after_correct(self):
-        def tiny_bank():
-            return make_bank(("Тема", [100]))
-        core = GameCore(tiny_bank)
+        core = GameCore(bank_loader(("Тема", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         core.apply(SelectCell("Тема", 100))
@@ -497,9 +517,7 @@ class TestEndPhase:
         assert core.state.phase == Phase.END
 
     def test_end_when_all_cells_used_after_answer_show(self):
-        def tiny_bank():
-            return make_bank(("Тема", [100]))
-        core = GameCore(tiny_bank)
+        core = GameCore(bank_loader(("Тема", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         core.apply(SelectCell("Тема", 100))
@@ -514,9 +532,7 @@ class TestEndPhase:
         assert core_in_judging.state.phase == Phase.BOARD
 
     def test_commands_rejected_in_end(self):
-        def tiny_bank():
-            return make_bank(("Тема", [100]))
-        core = GameCore(tiny_bank)
+        core = GameCore(bank_loader(("Тема", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
         core.apply(SelectCell("Тема", 100))
@@ -536,17 +552,14 @@ class TestEndPhase:
             assert core.state.phase == Phase.END
 
 
-# ==================================================================
+# ======================================================================
 #  Полные партии
-# ==================================================================
+# ======================================================================
 
 class TestFullGame:
 
     def test_full_game_all_correct(self):
-        def bank():
-            return make_bank(("Космос", [100, 200]))
-
-        core = GameCore(bank)
+        core = GameCore(bank_loader(("Космос", [100, 200])))
         core.apply(AddPlayer("Аня"))
         core.apply(AddPlayer("Боря"))
         core.apply(StartGame())
@@ -564,10 +577,7 @@ class TestFullGame:
         assert core.state.players["Боря"].score == 200
 
     def test_full_game_with_wrong_and_skip(self):
-        def bank():
-            return make_bank(("Космос", [100, 200, 300]))
-
-        core = GameCore(bank)
+        core = GameCore(bank_loader(("Космос", [100, 200, 300])))
         core.apply(AddPlayer("Аня"))
         core.apply(AddPlayer("Боря"))
         core.apply(StartGame())
@@ -599,10 +609,7 @@ class TestFullGame:
         assert core.state.players["Боря"].score == -200
 
     def test_full_game_with_retry_correct(self):
-        def bank():
-            return make_bank(("Космос", [100]))
-
-        core = GameCore(bank)
+        core = GameCore(bank_loader(("Космос", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(AddPlayer("Боря"))
         core.apply(StartGame())
@@ -618,10 +625,7 @@ class TestFullGame:
         assert core.state.players["Боря"].score == 100
 
     def test_all_cells_used_after_full_game(self):
-        def bank():
-            return make_bank(("Космос", [100]), ("Лудка", [100]))
-
-        core = GameCore(bank)
+        core = GameCore(bank_loader(("Космос", [100]), ("Лудка", [100])))
         core.apply(AddPlayer("Аня"))
         core.apply(StartGame())
 
@@ -643,9 +647,9 @@ class TestFullGame:
         assert core_in_judging.state.players["Боря"].score == 0
 
 
-# ==================================================================
+# ======================================================================
 #  Изоляция
-# ==================================================================
+# ======================================================================
 
 class TestStateIsolation:
 
@@ -673,9 +677,9 @@ class TestStateIsolation:
         assert "Боря" in c2.state.players and "Боря" not in c1.state.players
 
 
-# ==================================================================
+# ======================================================================
 #  Защитные проверки в _judge
-# ==================================================================
+# ======================================================================
 
 class TestJudgeGuards:
 
@@ -698,9 +702,9 @@ class TestJudgeGuards:
         assert state.phase == Phase.JUDGING
 
 
-# ==================================================================
+# ======================================================================
 #  Прочее
-# ==================================================================
+# ======================================================================
 
 class TestMisc:
 
@@ -718,7 +722,7 @@ class TestMisc:
     def test_core_constructor_does_not_call_load_bank(self):
         called = []
 
-        def spy():
+        def spy(path=None):
             called.append(True)
             return make_bank(("Тема", [100]))
 
@@ -728,7 +732,7 @@ class TestMisc:
     def test_load_bank_called_once_per_start(self):
         called = []
 
-        def spy():
+        def spy(path=None):
             called.append(True)
             return make_bank(("Тема", [100]))
 

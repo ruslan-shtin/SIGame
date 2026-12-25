@@ -34,3 +34,8 @@ class SkipQuestion:
 class ContinueAfterAnswer:
     """Перейти от показа ответа к следующей ячейке (или к концу партии)."""
     pass
+
+@dataclass(frozen=True)
+class SelectBank:
+    """Выбрать другую базу вопросов (только в фазе SETUP)."""
+    path: str

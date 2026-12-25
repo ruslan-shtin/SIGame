@@ -150,6 +150,10 @@ class GameState:
     wrong_responders: set[str] = field(default_factory=set)
     error: Optional[str] = None
 
+    # Путь к файлу базы вопросов, выбранный пользователем.
+    # None → будет использован путь по умолчанию, зашитый в load_bank.
+    bank_path: Optional[str] = None
+
     def all_cells_used(self) -> bool:
         """Все ли ячейки сыграны.
 

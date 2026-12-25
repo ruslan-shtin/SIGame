@@ -18,7 +18,7 @@ from tkinter import ttk
 
 from commands import (
     AddPlayer, Judge, SelectCell, SelectResponder,
-    SkipQuestion, ContinueAfterAnswer, StartGame,
+    SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import GameState, Phase
 from visualizers.base import Visualizer
@@ -139,52 +139,54 @@ class GUIVisualizer(Visualizer):
     # ==============================================================
 
     def _build_setup_ui(self, state: GameState) -> None:
-        tk.Label(
-            self.content, text="Добавление игроков",
-            font=("Arial", 18, "bold"),
-        ).pack(pady=10)
+        tk.Label(self.content, text="Добавление игроков",
+                font=("Arial", 18, "bold")).pack(pady=10)
 
+        # --- База вопросов ---
+        bank_frame = tk.LabelFrame(self.content, text="База вопросов",
+                                padx=10, pady=6)
+        bank_frame.pack(fill="x", pady=(0, 15), padx=20)
+
+        bank_text = state.bank_path or "(по умолчанию)"
+        tk.Label(bank_frame, text=bank_text,
+                font=("Arial", 11),
+                fg="#27ae60" if state.bank_path else "#7f8c8d",
+                wraplength=600, justify="left").pack(
+                    side="left", expand=True, anchor="w")
+
+        tk.Button(bank_frame, text="Выбрать...", font=("Arial", 11),
+                command=self._choose_bank).pack(side="right")
+
+        # --- Ввод имени игрока ---
         frame = tk.Frame(self.content)
         frame.pack(pady=10)
 
-        # Сохраняем введённое имя, если прошлая команда упала с ошибкой
-        # (например, «игрок уже существует») — чтобы пользователь мог
-        # поправить одну букву, а не вводить заново.
         initial = ""
         if state.error and self._name_var is not None:
             initial = self._name_var.get()
 
         self._name_var = tk.StringVar(value=initial)
-        entry = tk.Entry(
-            frame, textvariable=self._name_var,
-            width=30, font=("Arial", 14),
-        )
+        entry = tk.Entry(frame, textvariable=self._name_var,
+                        width=30, font=("Arial", 14))
         entry.pack(side="left", padx=5)
         entry.focus_set()
         entry.bind("<Return>", lambda e: self._add_player())
 
-        tk.Button(
-            frame, text="Добавить", font=("Arial", 12),
-            command=self._add_player,
-        ).pack(side="left", padx=5)
+        tk.Button(frame, text="Добавить", font=("Arial", 12),
+                command=self._add_player).pack(side="left", padx=5)
 
         if state.players:
-            tk.Label(
-                self.content, text="Уже добавлены:",
-                font=("Arial", 12),
-            ).pack(pady=(20, 5))
-            tk.Label(
-                self.content,
-                text=", ".join(state.players.keys()),
-                font=("Arial", 14, "bold"),
-            ).pack()
+            tk.Label(self.content, text="Уже добавлены:",
+                    font=("Arial", 12)).pack(pady=(20, 5))
+            tk.Label(self.content,
+                    text=", ".join(state.players.keys()),
+                    font=("Arial", 14, "bold")).pack()
 
-        start_btn = tk.Button(
-            self.content, text="▶ Начать игру",
-            font=("Arial", 14, "bold"),
-            bg="#27ae60", fg="white", padx=20, pady=10,
-            command=lambda: self._execute(StartGame()),
-        )
+        start_btn = tk.Button(self.content, text="▶ Начать игру",
+                            font=("Arial", 14, "bold"),
+                            bg="#27ae60", fg="white",
+                            padx=20, pady=10,
+                            command=lambda: self._execute(StartGame()))
         start_btn.pack(pady=30)
         if not state.players:
             start_btn.config(state="disabled")
@@ -196,6 +198,15 @@ class GUIVisualizer(Visualizer):
         if name:
             self._execute(AddPlayer(name))
 
+    def _choose_bank(self) -> None:
+        """Открыть диалог выбора файла и отправить SelectBank в ядро."""
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="Выберите файл базы вопросов",
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            self._execute(SelectBank(path))
     # ==============================================================
     #  BOARD — сетка тем
     # ==============================================================

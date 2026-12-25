@@ -196,6 +196,13 @@ def to_state_themes(bank_themes) -> list[StateTheme]:
     ]
 
 def load_bank(path: Path = DEFAULT_PATH) -> list[StateTheme]:
-    """Готовый callable для GameCore: читает банк с диска и конвертирует."""
-    bank = QuestionBank(path)
+    """Читает банк с диска и конвертирует в state.Theme.
+
+    Принимает путь строкой. Путь None сюда не приходит —
+    GameCore всегда передаёт state.bank_path, а main.py
+    инициализирует его реальным значением.
+    """
+    bank = QuestionBank(Path(path))
+    if not bank.themes:
+        raise RuntimeError(f"Банк вопросов пуст: {path}")
     return to_state_themes(bank.themes)

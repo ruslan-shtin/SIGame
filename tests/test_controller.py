@@ -15,7 +15,7 @@ class FakeVisualizer(Visualizer):
         self.states.append(state)
 
 
-def fake_bank():
+def fake_bank(path=None):
     return [Theme("Космос", [Cell("Космос", 100, "?", "!")])]
 
 

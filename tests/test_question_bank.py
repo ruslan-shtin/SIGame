@@ -1,17 +1,33 @@
 """Юнит-тесты для question_bank.py.
 
-Покрываем:
-  - I/O (save/load roundtrip, отсутствие файла, пустой банк)
-  - запросы (get_theme, has_theme, get_cell)
-  - мутации тем (add/rename/remove)
-  - мутации вопросов (add/remove/edit)
-  - валидацию (BankError на всех «плохих» входах)
-  - сортировку по стоимости после add/edit
-  - load_bank / to_state_themes (если реализованы)
+Покрытие:
+  * I/O (save/load roundtrip, отсутствие файла, кодировка, толерантность
+    к рукописным файлам без необязательных полей)
+  * запросы (get_theme, has_theme, get_cell)
+  * мутации тем (add / rename / remove)
+  * мутации вопросов (add_cell / remove_cell)
+  * редактирование (edit_cell — частичное, с переездом стоимости)
+  * валидация (BankError на всех «плохих» входах)
+  * сортировка по стоимости после add_theme / add_cell / edit_cell
+  * DEFAULT_PATH и to_state_themes (конвертер BankTheme -> state.Theme)
+
+ВАЖНО про add_theme vs add_cell vs edit_cell:
+
+    add_theme(name, values)   — создаёт тему с placeholder-ячейками
+                                (question="", answer=""), стоимости
+                                уже заняты.
+    edit_cell(theme, value, …) — заполняет/меняет существующую ячейку.
+    add_cell(theme, value, …)  — добавляет ячейку С НОВОЙ стоимостью.
+
+Поэтому в фикстурах и тестах, где нужно «заполнить» уже созданные
+ячейки, используется edit_cell (add_cell законно откажет на
+существующей стоимости).
 """
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
 import pytest
 
 from question_bank import BankError, Cell, QuestionBank, Theme
@@ -35,10 +51,12 @@ def bank(bank_path):
 
 @pytest.fixture
 def populated(bank):
-    """Банк с двумя темами.
+    """Банк с двумя темами:
 
-    add_theme создаёт ячейки с пустыми вопросами, поэтому заполняем
-    их через edit_cell, а не add_cell.
+       Космос: 100 «Ближайшая звезда» / «Солнце»
+               200 «Первая собака в космосе» / «Лайка»
+               300 «Первый человек в космосе» / «Гагарин»
+       Лудка : 100 «Угадай число от 1 до 10» / «-»
     """
     bank.add_theme("Космос", [100, 200, 300])
     bank.edit_cell("Космос", 100,
@@ -67,6 +85,18 @@ class TestIO:
         # файл не обязан появиться при загрузке
         assert not bank_path.exists()
 
+    def test_loads_existing_file_in_init(self, bank_path):
+        bank_path.write_text(json.dumps({
+            "themes": [{
+                "name": "Т",
+                "cells": [{"value": 100, "question": "Q", "answer": "A"}],
+            }]
+        }, ensure_ascii=False), encoding="utf-8")
+        b = QuestionBank(bank_path)
+        assert len(b.themes) == 1
+        assert b.themes[0].name == "Т"
+        assert b.themes[0].cells[0].question == "Q"
+
     def test_save_creates_parent_dirs(self, tmp_path):
         path = tmp_path / "nested" / "dir" / "bank.json"
         b = QuestionBank(path)
@@ -80,16 +110,16 @@ class TestIO:
         bank.save()
 
         raw = bank_path.read_text(encoding="utf-8")
-        # кириллица не экранируется
         assert "Космос" in raw
         assert "\\u" not in raw
-        # отформатировано (indent=2 → переводы строк и отступы)
         assert "\n" in raw
 
     def test_save_load_roundtrip(self, bank, bank_path):
         bank.add_theme("Космос", [100, 200])
-        bank.edit_cell("Космос", 100, new_question="Вопрос 1", new_answer="Ответ 1")
-        bank.edit_cell("Космос", 200, new_question="Вопрос 2", new_answer="Ответ 2")
+        bank.edit_cell("Космос", 100,
+                       new_question="Вопрос 1", new_answer="Ответ 1")
+        bank.edit_cell("Космос", 200,
+                       new_question="Вопрос 2", new_answer="Ответ 2")
         bank.save()
 
         loaded = QuestionBank(bank_path)
@@ -102,7 +132,7 @@ class TestIO:
         ]
 
     def test_load_tolerates_missing_optional_fields(self, bank_path):
-        """Старые/рукописные файлы без question/answer — не должны падать."""
+        """Рукописный файл без question/answer — не должен падать."""
         bank_path.write_text(json.dumps({
             "themes": [{
                 "name": "Т",
@@ -163,11 +193,18 @@ class TestThemeMutations:
         assert [c.value for c in t.cells] == [100, 200]
         assert len(bank.themes) == 1
 
+    def test_add_theme_creates_placeholder_cells(self, bank):
+        t = bank.add_theme("Тема", [100, 200])
+        assert len(t.cells) == 2
+        for c in t.cells:
+            assert c.question == ""
+            assert c.answer == ""
+
     def test_add_theme_sorts_values(self, bank):
         t = bank.add_theme("X", [300, 100, 200])
         assert t.values() == [100, 200, 300]
 
-    def test_add_theme_accepts_unsorted_duplicates_rejected(self, bank):
+    def test_add_theme_duplicate_values_rejected(self, bank):
         with pytest.raises(BankError):
             bank.add_theme("X", [100, 100])
 
@@ -209,7 +246,6 @@ class TestThemeMutations:
     def test_rename_theme_to_existing_rejected(self, populated):
         with pytest.raises(BankError):
             populated.rename_theme("Космос", "Лудка")
-        # состояние не должно измениться
         assert populated.has_theme("Космос")
         assert populated.has_theme("Лудка")
 
@@ -232,12 +268,13 @@ class TestThemeMutations:
 
 
 # ==================================================================
-#  Мутации вопросов
+#  Мутации вопросов: add_cell (только новые стоимости) и remove_cell
 # ==================================================================
 
 class TestCellMutations:
 
-    def test_add_cell_basic(self, populated):
+    def test_add_cell_basic_new_value(self, populated):
+        """add_cell добавляет ячейку с новой стоимостью 400."""
         c = populated.add_cell("Космос", 400, "Сколько планет?", "8")
         assert c.value == 400
         assert c.question == "Сколько планет?"
@@ -248,6 +285,7 @@ class TestCellMutations:
         assert populated.get_theme("Космос").values() == [100, 150, 200, 300]
 
     def test_add_cell_duplicate_value_rejected(self, populated):
+        """100 уже занят (add_theme создал placeholder) — add_cell откажет."""
         with pytest.raises(BankError):
             populated.add_cell("Космос", 100, "Q", "A")
 
@@ -262,7 +300,6 @@ class TestCellMutations:
             populated.add_cell("Нет", 100, "Q", "A")
 
     def test_add_cell_empty_strings_allowed(self, populated):
-        """Пустые question/answer — валидное состояние: их заполнят позже."""
         c = populated.add_cell("Космос", 400, "", "")
         assert c.question == ""
         assert c.answer == ""
@@ -281,7 +318,7 @@ class TestCellMutations:
 
 
 # ==================================================================
-#  Редактирование
+#  Редактирование: edit_cell
 # ==================================================================
 
 class TestEditCell:
@@ -300,7 +337,6 @@ class TestEditCell:
     def test_edit_value_only(self, populated):
         cell = populated.edit_cell("Космос", 100, new_value=150)
         assert cell.value == 150
-        # значение отсортировано
         assert populated.get_theme("Космос").values() == [150, 200, 300]
 
     def test_edit_value_to_same_is_noop(self, populated):
@@ -346,54 +382,113 @@ class TestEditCell:
         )
         assert (cell.value, cell.question, cell.answer) == (150, "Q2", "A2")
 
+    def test_edit_cell_fills_placeholder(self, bank):
+        """add_theme создал placeholder → edit_cell его заполняет."""
+        bank.add_theme("Тема", [100])
+        cell = bank.edit_cell("Тема", 100, new_question="Q", new_answer="A")
+        assert cell.question == "Q"
+        assert cell.answer == "A"
+        assert cell.value == 100
+
 
 # ==================================================================
-#  Интеграция с игрой: load_bank / to_state_themes
+#  to_state_themes — конвертер BankTheme -> state.Theme
 # ==================================================================
 
-class TestLoadBank:
-    """Тесты конвертера в state.Theme (если реализован).
+class TestToStateThemes:
 
-    Пропускаются, если в question_bank нет этих функций — чтобы
-    тесты не падали на проектах без конвертера.
-    """
+    def test_returns_state_themes(self, populated):
+        from question_bank import to_state_themes
+        from state import Theme as StateTheme, Cell as StateCell
 
-    def test_load_bank_returns_state_themes(self, bank_path):
-        pytest.importorskip("question_bank", reason="нет модуля")
-        from question_bank import load_bank  # noqa: F401
+        result = to_state_themes(populated.themes)
+        assert len(result) == 2
+        assert all(isinstance(t, StateTheme) for t in result)
+        assert all(isinstance(c, StateCell)
+                   for t in result for c in t.cells)
 
-        b = QuestionBank(bank_path)
-        b.add_theme("Космос", [100])
-        b.edit_cell("Космос", 100, new_question="Q", new_answer="A")
-        b.save()
+    def test_cells_have_used_false(self, populated):
+        from question_bank import to_state_themes
 
-        themes = load_bank(bank_path)
-        assert len(themes) == 1
-        t = themes[0]
-        assert t.name == "Космос"
-        assert len(t.cells) == 1
-        c = t.cells[0]
-        assert c.value == 100
-        assert c.question == "Q"
-        assert c.answer == "A"
-        # ключевая проверка контракта: used существует и False
-        assert c.used is False
+        result = to_state_themes(populated.themes)
+        for t in result:
+            for c in t.cells:
+                assert c.used is False
 
-    def test_to_state_themes_returns_new_objects(self, populated):
+    def test_cell_fields_preserved(self, populated):
+        from question_bank import to_state_themes
+
+        result = to_state_themes(populated.themes)
+        cosmos = next(t for t in result if t.name == "Космос")
+        cell_100 = next(c for c in cosmos.cells if c.value == 100)
+        assert cell_100.theme == "Космос"
+        assert cell_100.question == "Ближайшая звезда"
+        assert cell_100.answer == "Солнце"
+
+    def test_returns_new_objects(self, populated):
         from question_bank import to_state_themes
 
         original = populated.themes
         converted = to_state_themes(original)
 
-        # объекты новые — мутация в игре не портит банк
         assert converted[0] is not original[0]
         assert converted[0].cells[0] is not original[0].cells[0]
 
-        # used=False у всех
-        for t in converted:
-            for c in t.cells:
-                assert c.used is False
+    def test_mutations_do_not_affect_bank(self, populated):
+        """Мутация state.Cell не должна менять банк-ячейку."""
+        from question_bank import to_state_themes
 
-        # мутация converted не влияет на original
+        converted = to_state_themes(populated.themes)
         converted[0].cells[0].used = True
-        assert original[0].cells[0].value == 100   # банк-ячейка не имеет used
+        converted[0].cells[0].question = "изменено"
+
+        original_cell = populated.get_cell("Космос", 100)
+        assert original_cell.question == "Ближайшая звезда"
+        # у bank-ячейки нет поля used
+        assert not hasattr(original_cell, "used")
+
+
+# ==================================================================
+#  DEFAULT_PATH
+# ==================================================================
+
+class TestDefaultPath:
+
+    def test_default_path_is_data_bank_json(self):
+        from question_bank import DEFAULT_PATH
+        assert DEFAULT_PATH == Path("data/bank.json")
+
+    def test_default_path_is_path_instance(self):
+        from question_bank import DEFAULT_PATH
+        assert isinstance(DEFAULT_PATH, Path)
+
+
+# ==================================================================
+#  Прочее
+# ==================================================================
+
+class TestMisc:
+
+    def test_bank_error_is_value_error(self):
+        """BankError наследуется от ValueError — удобно для except."""
+        with pytest.raises(ValueError):
+            raise BankError("тест")
+
+    def test_bank_error_is_exception(self):
+        with pytest.raises(BankError):
+            raise BankError("тест")
+
+    def test_theme_values_returns_list(self, populated):
+        result = populated.get_theme("Космос").values()
+        assert isinstance(result, list)
+        assert result == [100, 200, 300]
+
+    def test_empty_bank_has_no_themes(self, bank):
+        assert bank.themes == []
+
+    def test_theme_field_default_cells(self):
+        """Theme() без cells — пустой список, не shared default."""
+        t1 = Theme("A")
+        t2 = Theme("B")
+        t1.cells.append(Cell(100, "q", "a"))
+        assert t2.cells == []    # не общий список

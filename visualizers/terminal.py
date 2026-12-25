@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Optional
 
 from commands import (
     AddPlayer, Judge, Quit, SelectCell, SelectResponder,
-    SkipQuestion, ContinueAfterAnswer, StartGame,
+    SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import Cell, GameState, Phase
 from visualizers.base import Visualizer
@@ -121,6 +121,9 @@ class TerminalVisualizer(Visualizer):
         else:
             print("  (игроков пока нет)")
         print(f"  Фаза: {state.phase.name}")
+        if state.phase == Phase.SETUP:
+            bank = state.bank_path or "(по умолчанию)"
+            print(f"  Банк: {bank}")
         print("═" * 60)
 
     def _draw_board(self, state: GameState) -> None:
@@ -161,7 +164,8 @@ class TerminalVisualizer(Visualizer):
         if state is None:
             return "> "
         return {
-            Phase.SETUP:       "Имя игрока ('start' — начать, Enter — выйти): ",
+            Phase.SETUP:       "Имя игрока, 'start' — начать, "
+                            "'bank <путь>' — выбрать банк, Enter — выйти: ",
             Phase.BOARD:       "Тема и стоимость (например '1 200'): ",
             Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
             Phase.JUDGING:     "Ответ верный? (y/n): ",
@@ -196,8 +200,18 @@ class TerminalVisualizer(Visualizer):
     def _parse_setup(self, line: str):
         if not line:
             return Quit()
-        if line.lower() == "start":
+        low = line.lower()
+        if low == "start":
             return StartGame()
+        if low.startswith("bank "):
+            path = line[5:].strip()
+            if not path:
+                self._warn("Укажите путь: 'bank <путь>'")
+                return None
+            return SelectBank(path)
+        if low == "bank":
+            self._warn("Укажите путь: 'bank <путь>'")
+            return None
         return AddPlayer(line)
 
     def _parse_board(self, line: str, state: GameState):

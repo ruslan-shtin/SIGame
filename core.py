@@ -1,8 +1,10 @@
 from state import GameState, Phase, Player
 from commands import (
     AddPlayer, StartGame, SelectCell, SelectResponder,
-    Judge, SkipQuestion, ContinueAfterAnswer,
+    Judge, SkipQuestion, ContinueAfterAnswer, SelectBank,
 )
+
+from typing import Optional
 
 
 class CoreError(Exception):
@@ -10,10 +12,9 @@ class CoreError(Exception):
 
 
 class GameCore:
-    def __init__(self, load_bank):
-        self.state = GameState()
-        self._load_bank = load_bank    # callable() -> list[state.Theme]
-        # один раз собираем словарь обработчиков
+    def __init__(self, load_bank, default_bank_path: Optional[str] = None):
+        self.state = GameState(bank_path=default_bank_path)
+        self._load_bank = load_bank    # callable(path: str | None) -> list[Theme]
         self._handlers = {
             AddPlayer:           self._add_player,
             StartGame:           self._start_game,
@@ -22,6 +23,7 @@ class GameCore:
             Judge:               self._judge,
             SkipQuestion:        self._skip_question,
             ContinueAfterAnswer: self._continue_after_answer,
+            SelectBank:          self._select_bank,
         }
 
     def apply(self, cmd) -> GameState:
@@ -47,23 +49,32 @@ class GameCore:
             raise CoreError(f"Игрок {cmd.name!r} уже существует")
         self.state.players[cmd.name] = Player(cmd.name)
 
+    def _select_bank(self, cmd: SelectBank):
+        if self.state.phase != Phase.SETUP:
+            raise CoreError("Менять банк можно только до старта игры")
+        try:
+            themes = self._load_bank(cmd.path)
+        except CoreError:
+            raise
+        except Exception as e:
+            raise CoreError(f"Не удалось загрузить банк {cmd.path}: {e}")
+        if not themes:
+            raise CoreError(f"Банк {cmd.path} пуст")
+        self.state.bank_path = cmd.path
+
     def _start_game(self, cmd: StartGame):
         if self.state.phase != Phase.SETUP:
             raise CoreError("Игра уже идёт")
         if not self.state.players:
             raise CoreError("Нужен хотя бы один игрок")
-
-        # любая проблема загрузки банка — это CoreError, а не падение UI
         try:
-            themes = self._load_bank()
+            themes = self._load_bank(self.state.bank_path)
         except CoreError:
             raise
-        except Exception as e:                      # FileNotFound, JSONDecode, BankError и т. п.
-            raise CoreError(f"Не удалось загрузить банк вопросов: {e}")
-
+        except Exception as e:
+            raise CoreError(f"Не удалось загрузить банк: {e}")
         if not themes:
             raise CoreError("Банк вопросов пуст")
-
         self.state.themes = themes
         self.state.phase = Phase.BOARD
 
