@@ -114,6 +114,10 @@ class GUIVisualizer(Visualizer):
     # ==============================================================
 
     def _render_content(self, state: GameState) -> None:
+        # Клавиши 1-5 снимаются при каждой смене фазы.
+        # Их заново привяжет _build_question_ui, если игроков < 6.
+        self._unbind_number_keys()
+
         for w in self.content.winfo_children():
             w.destroy()
 
@@ -252,28 +256,41 @@ class GUIVisualizer(Visualizer):
         available = [n for n in state.players
                     if n not in state.wrong_responders]
         if not available:
-            return   # страховка; ядро уже перевело бы в ANSWER_SHOW
+            return
 
         tk.Label(self.content, text="Кто отвечает?",
                 font=("Arial", 12)).pack(pady=(20, 5))
 
-        # --- выбор способа показа ---
         if len(state.players) < 6:
-            # условные иконки-кнопки
+            # --- иконки-кнопки; номер = позиция в state.players, не меняется ---
             players_frame = tk.Frame(self.content)
             players_frame.pack(pady=10)
-            for name in available:
+
+            numbered: list[tuple[int, str]] = []
+            for i, name in enumerate(state.players, start=1):
+                is_wrong = name in state.wrong_responders
                 tk.Button(
                     players_frame,
-                    text=f"● {name}",
+                    text=f"[{i}] ● {name}",
                     font=("Arial", 12, "bold"),
-                    width=14, height=2,
-                    bg="#3498db", fg="white",
+                    width=16, height=2,
+                    bg="#bdc3c7" if is_wrong else "#3498db",
+                    fg="#7f8c8d" if is_wrong else "white",
                     activebackground="#2980b9",
+                    state="disabled" if is_wrong else "normal",
                     command=lambda n=name: self._execute(SelectResponder(n)),
                 ).pack(side="left", padx=4)
+                if not is_wrong:
+                    numbered.append((i, name))
+
+            tk.Label(self.content,
+                    text="Клавиши 1–5: номер игрока в списке",
+                    fg="#7f8c8d", font=("Arial", 10)).pack()
+
+            self._bind_number_keys(numbered)
+
         else:
-            # выпадающий список + кнопка «Ответить»
+            # --- выпадающий список для 6+ игроков ---
             initial = ""
             if state.error and self._responder_var is not None:
                 initial = self._responder_var.get()
@@ -289,11 +306,10 @@ class GUIVisualizer(Visualizer):
                     font=("Arial", 12, "bold"),
                     command=self._submit_responder).pack(pady=5)
 
-        # «Пропустить» — всегда, независимо от способа выбора
         tk.Button(self.content, text="Пропустить", font=("Arial", 12),
                 command=lambda: self._execute(SkipQuestion())
                 ).pack(pady=10)
-    
+      
     def _build_answer_show_ui(self, state: GameState) -> None:
         cell = state.current_cell
         if cell is None:
@@ -333,6 +349,27 @@ class GUIVisualizer(Visualizer):
         if name:
             self._execute(SelectResponder(name))
 
+
+    def _unbind_number_keys(self) -> None:
+        """Снять биндинги клавиш 1-5 (вызывается в начале каждой перерисовки)."""
+        for i in range(1, 6):
+            self.root.unbind_all(f"<Key-{i}>")
+
+
+    def _bind_number_keys(self, numbered: list[tuple[int, str]]) -> None:
+        """Привязать клавиши к игрокам по ИХ ПЕРВОНАЧАЛЬНЫМ номерам.
+
+        `numbered` — список (номер, имя), где `номер` = позиция игрока
+        в `state.players` (1-based). Клавиши для ошибившихся игроков
+        в список не попадают → они не привязаны и ничего не делают.
+        """
+        for num, name in numbered:
+            if num > 5:
+                continue   # страховка; при len(players) < 6 этого не бывает
+            self.root.bind_all(
+                f"<Key-{num}>",
+                lambda e, n=name: self._execute(SelectResponder(n)),
+            )
     # ==============================================================
     #  JUDGING — вердикт
     # ==============================================================
