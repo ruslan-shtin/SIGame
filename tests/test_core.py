@@ -1157,3 +1157,89 @@ class TestModifiers:
         assert core.state.wrong_responders == set()
         core.apply(SelectResponder("Аня"))
         assert core.state.players["Аня"].score == -100  # -200 + 100
+
+# ======================================================================
+#  Кот в мешке + модификатор одновременно
+# ======================================================================
+
+class TestCatWithModifier:
+
+    def _core(self, modifier, cat=True):
+        """Один игрок, одна ячейка с cat_in_bag и модификатором."""
+        return GameCore(bank_loader((
+            "Тема", [100],
+            {
+                'cat_values': {100} if cat else set(),
+                'modifiers': {100: modifier},
+            },
+        )))
+
+    def test_cat_and_modifier_goes_to_cat_select(self):
+        """При cat_in_bag=True + modifier фаза — CAT_SELECT, а не QUESTION."""
+        core = self._core({"type": "plus_points", "amount": 500})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.CAT_SELECT
+
+    def test_cat_and_modifier_no_skip(self):
+        """Пропустить кота с модификатором нельзя."""
+        core = self._core({"type": "plus_points", "amount": 500})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SkipQuestion())
+        assert core.state.error is not None
+        assert core.state.phase == Phase.CAT_SELECT
+
+    def test_cat_and_modifier_applies_after_responder(self):
+        """Выбрали отвечающего в CAT_SELECT → модификатор применился сразу."""
+        core = self._core({"type": "plus_points", "amount": 500})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        # Никакой фазы JUDGING — сразу BOARD/END и модификатор применён
+        assert core.state.phase == Phase.END     # одна ячейка в банке
+        assert core.state.players["Аня"].score == 500
+        assert core.state.info is not None
+
+    def test_cat_and_modifier_with_target(self):
+        """steal_points под котом: сначала отвечающий, потом цель."""
+        core = self._core({"type": "steal_points", "amount": 321})
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.CAT_SELECT
+        core.apply(SelectResponder("Аня"))
+        assert core.state.phase == Phase.MODIFIER_TARGET
+        core.apply(SelectModifierTarget("Боря"))
+        assert core.state.phase == Phase.END
+        assert core.state.players["Аня"].score == 321
+        assert core.state.players["Боря"].score == -321
+
+    def test_cat_and_modifier_no_question_shown(self):
+        """В фазе CAT_SELECT с модификатором текст вопроса не показывается —
+        игроки не знают, что в мешке."""
+        core = self._core({"type": "plus_to_minus"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        # current_cell есть, но фаза CAT_SELECT — визуализатор покажет
+        # только «КОТ В МЕШКЕ», без cell.question
+        assert core.state.phase == Phase.CAT_SELECT
+        assert core.state.current_cell is not None
+        assert core.state.current_cell.modifier is not None
+
+    def test_cat_and_modifier_wrong_not_applied_before_responder(self):
+        """До выбора отвечающего счёт не меняется."""
+        core = self._core({"type": "plus_to_minus"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(AdjustScore("Аня", 400))
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.CAT_SELECT
+        assert core.state.players["Аня"].score == 400     # не инвертирован
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == -400

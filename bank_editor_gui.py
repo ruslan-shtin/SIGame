@@ -307,7 +307,6 @@ class BankEditorGUI:
             # (нет) — модификатора нет
             self.modifier_amount_label.grid_remove()
             self.modifier_amount_entry.grid_remove()
-            self.cat_check.state(["!disabled"])
             return
 
         params = REGISTRY[mtype].params
@@ -319,9 +318,6 @@ class BankEditorGUI:
         else:
             self.modifier_amount_label.grid_remove()
             self.modifier_amount_entry.grid_remove()
-
-        self.cat_var.set(False)
-        self.cat_check.state(["disabled"])
 
     def _build_status(self):
         self.status_var = tk.StringVar(value="Готово.")
@@ -538,10 +534,6 @@ class BankEditorGUI:
                     messagebox.showerror("Ошибка", "N должно быть целым числом.")
                     return
                 modifier["amount"] = amount
-
-        # модификатор и кот в мешке несовместимы
-        if modifier is not None:
-            cat_in_bag = False
 
         try:
             cell = self.bank.edit_cell(

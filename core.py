@@ -104,10 +104,10 @@ class GameCore:
         self.state.current_responder = None
         self.state.wrong_responders.clear()
 
-        # Модификатор — сразу в QUESTION (выбор «жертвы»), cat_in_bag игнорируется
-        if cell.modifier is not None:
-            self.state.phase = Phase.QUESTION
-        elif cell.cat_in_bag:
+        # Кот в мешке важнее модификатора: сначала «жертва», потом модификатор.
+        # При cat_in_bag=True + modifier≠None фаза CAT_SELECT, а не QUESTION —
+        # модификатор применится после того, как выберут отвечающего.
+        if cell.cat_in_bag:
             self.state.phase = Phase.CAT_SELECT
         else:
             self.state.phase = Phase.QUESTION
@@ -131,10 +131,10 @@ class GameCore:
 
         cell = self.state.current_cell
 
-        # --- Модификатор: responder получает эффект ---
-        if (self.state.phase == Phase.QUESTION
-                and cell is not None
-                and cell.modifier is not None):
+        # --- Модификатор: responder получает эффект (в любой из фаз
+        # QUESTION / CAT_SELECT). При cat_in_bag+modifier мы как раз в
+        # CAT_SELECT — и сразу применяем модификатор вместо вопроса. ---
+        if cell is not None and cell.modifier is not None:
             try:
                 handler = get_handler(cell.modifier)
             except Exception as e:

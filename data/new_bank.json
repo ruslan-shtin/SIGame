@@ -53,6 +53,16 @@
           }
         },
         {
+          "value": 101,
+          "question": "плюс 67",
+          "answer": "",
+          "cat_in_bag": true,
+          "modifier": {
+            "type": "plus_points",
+            "amount": 67
+          }
+        },
+        {
           "value": 200,
           "question": "",
           "answer": "",
