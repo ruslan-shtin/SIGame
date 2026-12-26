@@ -4,8 +4,10 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 from question_bank import BankError, QuestionBank, Theme
+from modifiers import REGISTRY
 
 
 DEFAULT_PATH = Path("data/bank.json")
@@ -32,6 +34,7 @@ class BankEditor:
                     "4": self.edit_text,
                     "5": self.add_theme,
                     "6": self.add_question,
+                    "7": self.set_modifier,
                 }.get(choice)
                 if action is None:
                     print("  Неизвестный пункт меню.")
@@ -54,6 +57,7 @@ class BankEditor:
   4. Редактировать текст вопроса / ответа
   5. Добавить тему
   6. Добавить вопрос
+  7. Настроить модификатор
   0. Выход
 """)
 
@@ -249,6 +253,78 @@ class BankEditor:
 
         self.bank.add_cell(theme.name, value, q, a)
         self._save_and(f"{theme.name} / {value}")
+
+    # ---------- 7. Настройка модификатора ----------
+
+    def set_modifier(self) -> None:
+        theme = self._pick_theme()
+        if theme is None or not theme.cells:
+            print("  В теме нет вопросов.")
+            return
+
+        print(f"\n  Вопросы темы {theme.name!r}:")
+        for c in theme.cells:
+            short = (c.question[:60] + "…") if len(c.question) > 60 else c.question
+            tag = ""
+            modifier = getattr(c, "modifier", None)
+            if modifier is not None:
+                mtype = modifier.get("type", "?")
+                amount = modifier.get("amount")
+                tag = f"  [мод: {mtype}"
+                if amount is not None:
+                    tag += f", amount={amount}"
+                tag += "]"
+            print(f"    [{c.value}] {short or '(без текста)'}{tag}")
+
+        value = self._read_int("  Стоимость вопроса: ")
+        if value is None:
+            return
+        try:
+            self.bank.get_cell(theme.name, value)
+        except BankError as e:
+            print(f"  Ошибка: {e}")
+            return
+
+        # Выбор типа
+        keys = list(REGISTRY.keys())
+        print("\n  Тип модификатора:")
+        print("    0. (нет — снять модификатор)")
+        for i, key in enumerate(keys, start=1):
+            print(f"    {i}. {REGISTRY[key].label}  [{key}]")
+
+        choice = input("  Номер типа: ").strip()
+        try:
+            idx = int(choice)
+        except ValueError:
+            print("  Нужно число.")
+            return
+
+        modifier: Optional[Dict[str, Any]] = None
+        if idx == 0:
+            modifier = None
+        elif 1 <= idx <= len(keys):
+            key = keys[idx - 1]
+            cls = REGISTRY[key]
+            modifier = {"type": key}
+            if "amount" in cls.params:
+                amount = self._read_int("  N (amount): ")
+                if amount is None:
+                    return
+                modifier["amount"] = amount
+        else:
+            print("  Неверный номер.")
+            return
+
+        try:
+            self.bank.set_cell_modifier(theme.name, value, modifier)
+        except BankError as e:
+            print(f"  Ошибка: {e}")
+            return
+
+        if modifier is None:
+            self._save_and(f"Модификатор {theme.name} / {value} снят")
+        else:
+            self._save_and(f"Модификатор {theme.name} / {value} → {modifier}")
 
 
 # ---------- Точка входа ----------

@@ -7,31 +7,89 @@
           "value": 100,
           "question": "рнйксыа",
           "answer": "красный",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 200,
           "question": "онвкиыйечр",
           "answer": "коричневый",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 300,
           "question": "lowyle",
           "answer": "yellow",
-          "cat_in_bag": true
+          "cat_in_bag": true,
+          "modifier": null
         },
         {
           "value": 400,
           "question": "еоыофвилйт",
           "answer": "фиолетовый",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 500,
           "question": "дмнызиуруй",
           "answer": "изумрудный",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
+        }
+      ]
+    },
+    {
+      "name": "Модная",
+      "cells": [
+        {
+          "value": 100,
+          "question": "Здесь должен быть текст модификатора",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "plus_to_minus"
+          }
+        },
+        {
+          "value": 200,
+          "question": "",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "plus_points",
+            "amount": 111
+          }
+        },
+        {
+          "value": 300,
+          "question": "",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "steal_points",
+            "amount": 1000000
+          }
+        },
+        {
+          "value": 400,
+          "question": "",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "give_points",
+            "amount": 999
+          }
+        },
+        {
+          "value": 500,
+          "question": "описание ручного модификатора",
+          "answer": "ответ в ручном модификаторе",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "manual"
+          }
         }
       ]
     }

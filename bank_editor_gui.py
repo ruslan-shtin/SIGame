@@ -4,10 +4,11 @@ from __future__ import annotations
 import sys
 import tkinter as tk
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Any, Optional
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from question_bank import BankError, QuestionBank, Theme
+from modifiers import REGISTRY
 
 
 # ======================================================================
@@ -172,6 +173,7 @@ class BankEditorGUI:
         self.root = root
         self.bank = bank
         self._meta: dict = {}
+        self._label_to_type = {cls.label: key for key, cls in REGISTRY.items()}
         self._current_cell: Optional[tuple] = None
 
         root.title(f"Редактор базы — {bank.path}")
@@ -238,35 +240,88 @@ class BankEditorGUI:
     def _build_cell_detail(self):
         self.cell_frame = ttk.LabelFrame(self.detail, text="Вопрос")
 
+        # row 0: стоимость + кот в мешке
         ttk.Label(self.cell_frame, text="Стоимость:").grid(
             row=0, column=0, sticky="w", padx=6, pady=6)
         self.value_var = tk.StringVar()
         ttk.Entry(self.cell_frame, textvariable=self.value_var,
-                  width=10).grid(row=0, column=1, sticky="w", padx=6, pady=6)
+                width=10).grid(row=0, column=1, sticky="w", padx=6, pady=6)
 
         self.cat_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(self.cell_frame, text="Кот в мешке",
-                        variable=self.cat_var).grid(
-            row=0, column=2, sticky="w", padx=6, pady=6)
+        self.cat_check = ttk.Checkbutton(
+            self.cell_frame, text="Кот в мешке", variable=self.cat_var)
+        self.cat_check.grid(row=0, column=2, sticky="w", padx=6, pady=6)
 
+        # row 1: вопрос
         ttk.Label(self.cell_frame, text="Вопрос:").grid(
             row=1, column=0, sticky="nw", padx=6, pady=6)
         self.question_text = tk.Text(self.cell_frame, height=5, width=60, wrap="word")
         self.question_text.grid(row=1, column=1, columnspan=2, sticky="we",
                                 padx=6, pady=6)
 
+        # row 2: ответ
         ttk.Label(self.cell_frame, text="Ответ:").grid(
             row=2, column=0, sticky="nw", padx=6, pady=6)
         self.answer_text = tk.Text(self.cell_frame, height=3, width=60, wrap="word")
         self.answer_text.grid(row=2, column=1, columnspan=2, sticky="we",
-                              padx=6, pady=6)
+                            padx=6, pady=6)
 
+        # row 3: модификатор (тип)
+        ttk.Label(self.cell_frame, text="Модификатор:").grid(
+            row=3, column=0, sticky="w", padx=6, pady=(10, 6))
+        self.modifier_var = tk.StringVar(value="(нет)")
+        self.modifier_combo = ttk.Combobox(
+            self.cell_frame, textvariable=self.modifier_var,
+            values=["(нет)"] + [cls.label for cls in REGISTRY.values()],
+            state="readonly", width=40,
+        )
+        self.modifier_combo.grid(row=3, column=1, columnspan=2, sticky="w",
+                                padx=6, pady=(10, 6))
+        self.modifier_combo.bind("<<ComboboxSelected>>", self._on_modifier_change)
+
+        # row 4: N (показывается только для типов с amount)
+        self.modifier_amount_label = ttk.Label(self.cell_frame, text="N:")
+        self.modifier_amount_var = tk.StringVar(value="100")
+        self.modifier_amount_entry = ttk.Entry(
+            self.cell_frame, textvariable=self.modifier_amount_var, width=10)
+
+        # row 5: кнопка
         ttk.Button(self.cell_frame, text="Применить изменения",
-                   command=self._apply_cell_changes).grid(
-                       row=3, column=1, columnspan=2, sticky="e",
-                       padx=6, pady=8)
+                command=self._apply_cell_changes).grid(
+                    row=5, column=1, columnspan=2, sticky="e",
+                    padx=6, pady=8)
 
         self.cell_frame.columnconfigure(1, weight=1)
+
+    def _on_modifier_change(self, _event=None):
+        """Реагирует на смену типа модификатора.
+
+        - Показывает/скрывает поле «N» в зависимости от того, нужен ли amount.
+        - Модификатор и «кот в мешке» несовместимы: при выборе модификатора
+        чекбокс «Кот в мешке» снимается и блокируется.
+        """
+        label = self.modifier_var.get()
+        mtype = self._label_to_type.get(label)
+
+        if mtype is None:
+            # (нет) — модификатора нет
+            self.modifier_amount_label.grid_remove()
+            self.modifier_amount_entry.grid_remove()
+            self.cat_check.state(["!disabled"])
+            return
+
+        params = REGISTRY[mtype].params
+        if "amount" in params:
+            self.modifier_amount_label.grid(
+                row=4, column=0, sticky="w", padx=6, pady=6)
+            self.modifier_amount_entry.grid(
+                row=4, column=1, sticky="w", padx=6, pady=6)
+        else:
+            self.modifier_amount_label.grid_remove()
+            self.modifier_amount_entry.grid_remove()
+
+        self.cat_var.set(False)
+        self.cat_check.state(["disabled"])
 
     def _build_status(self):
         self.status_var = tk.StringVar(value="Готово.")
@@ -290,8 +345,12 @@ class BankEditorGUI:
             self._meta[tid] = ("theme", t.name)
             for c in t.cells:
                 short = (c.question[:50] + "…") if len(c.question) > 50 else c.question
-                star = "★ " if getattr(c, "cat_in_bag", False) else ""
-                text = f"{star}{c.value}  —  {short or '(без текста)'}"
+                prefix = ""
+                if getattr(c, "modifier", None) is not None:
+                    prefix = "M "
+                elif getattr(c, "cat_in_bag", False):
+                    prefix = "★ "
+                text = f"{prefix}{c.value}  —  {short or '(без текста)'}"
                 cid = self.tree.insert(tid, "end", text=text)
                 self._meta[cid] = ("cell", t.name, c.value)
 
@@ -340,13 +399,30 @@ class BankEditorGUI:
         except BankError:
             return
         self._current_cell = (theme_name, value)
+
         self.value_var.set(str(cell.value))
         self.cat_var.set(bool(getattr(cell, "cat_in_bag", False)))
+
+        # модификатор
+        if cell.modifier is not None:
+            mtype = cell.modifier.get("type")
+            if mtype in REGISTRY:
+                self.modifier_var.set(REGISTRY[mtype].label)
+            else:
+                self.modifier_var.set("(нет)")
+            amount = cell.modifier.get("amount", "")
+            self.modifier_amount_var.set(str(amount) if amount != "" else "100")
+        else:
+            self.modifier_var.set("(нет)")
+            self.modifier_amount_var.set("100")
+
         self.question_text.delete("1.0", "end")
         self.question_text.insert("1.0", cell.question)
         self.answer_text.delete("1.0", "end")
         self.answer_text.insert("1.0", cell.answer)
+
         self.cell_frame.pack(fill="both", expand=True, padx=4, pady=4)
+        self._on_modifier_change()   # выставить видимость полей
 
     # ---------- Действия ----------
 
@@ -441,25 +517,43 @@ class BankEditorGUI:
             new_value = int(self.value_var.get())
         except ValueError:
             messagebox.showerror("Ошибка",
-                                 "Стоимость должна быть целым числом.")
+                                "Стоимость должна быть целым числом.")
             return
 
         q = self.question_text.get("1.0", "end").rstrip("\n")
         a = self.answer_text.get("1.0", "end").rstrip("\n")
-        cat = bool(self.cat_var.get())
+        cat_in_bag = bool(self.cat_var.get())
+
+        # собрать modifier dict
+        label = self.modifier_var.get()
+        mtype = self._label_to_type.get(label)
+        
+        modifier: Optional[Dict[str, Any]] = None
+        if mtype is not None:
+            modifier = {"type": mtype}
+            if "amount" in REGISTRY[mtype].params:
+                try:
+                    amount = int(self.modifier_amount_var.get())
+                except ValueError:
+                    messagebox.showerror("Ошибка", "N должно быть целым числом.")
+                    return
+                modifier["amount"] = amount
+
+        # модификатор и кот в мешке несовместимы
+        if modifier is not None:
+            cat_in_bag = False
 
         try:
             cell = self.bank.edit_cell(
                 theme_name, old_value,
                 new_value=new_value if new_value != old_value else None,
                 new_question=q, new_answer=a,
+                new_cat_in_bag=cat_in_bag,
             )
+            self.bank.set_cell_modifier(theme_name, cell.value, modifier)
         except BankError as e:
             messagebox.showerror("Ошибка", str(e))
             return
-
-        if hasattr(cell, "cat_in_bag"):
-            cell.cat_in_bag = cat
 
         self._current_cell = (theme_name, cell.value)
         self._autosave()

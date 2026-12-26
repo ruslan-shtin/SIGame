@@ -189,6 +189,27 @@ class QuestionBank:
         theme.cells.sort(key=lambda c: c.value)
         return cell
 
+    def set_cell_modifier(self, theme_name: str, value: int,
+                        modifier: Optional[dict]) -> Cell:
+        """Установить/снять модификатор у ячейки.
+
+        modifier = None → снять модификатор
+        modifier = dict → установить (обязательно поле 'type')
+
+        Допустимые поля modifier: 'type' (строка), 'amount' (int, для
+        plus_points / minus_points / steal_points / give_points).
+        Дополнительные поля сохраняются как есть — на случай, если
+        появятся новые типы модификаторов.
+        """
+        cell = self.get_cell(theme_name, value)
+        if modifier is not None:
+            if not isinstance(modifier, dict):
+                raise BankError("modifier должен быть словарём")
+            if not modifier.get("type"):
+                raise BankError("modifier должен содержать поле 'type'")
+        cell.modifier = modifier
+        return cell
+
 
 from state import Theme as StateTheme, Cell as StateCell
 

@@ -7,33 +7,41 @@
           "value": 100,
           "question": "Ближайшая к Земле звезда",
           "answer": "Солнце",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 200,
           "question": "Первая собака, побывавшая в космосе",
           "answer": "Лайка",
-          "cat_in_bag": true
+          "cat_in_bag": true,
+          "modifier": null
         },
         {
           "value": 300,
           "question": "Первый человек в космосе",
           "answer": "Юрий Гагарин",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 400,
           "question": "Плюс на минус",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "plus_to_minus"}
+          "modifier": {
+            "type": "plus_to_minus"
+          }
         },
         {
           "value": 500,
           "question": "Плюс 1000 баллов",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "plus_points", "amount": 1000}
+          "modifier": {
+            "type": "plus_points",
+            "amount": 1000
+          }
         }
       ]
     },
@@ -44,33 +52,42 @@
           "value": 100,
           "question": "Я загадал число от 1 до 10 — угадай!",
           "answer": "1.1",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 200,
           "question": "Я загадал число от 1 до 20 — угадай!",
           "answer": "2",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 300,
           "question": "Я загадал число от 1 до 50 — угадай!",
           "answer": "3",
-          "cat_in_bag": true
+          "cat_in_bag": true,
+          "modifier": null
         },
         {
           "value": 400,
           "question": "Минус 777 баллов",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "minus_points", "amount": 777}
+          "modifier": {
+            "type": "minus_points",
+            "amount": 777
+          }
         },
         {
           "value": 500,
           "question": "Забери 321 балл у другого игрока",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "steal_points", "amount": 321}
+          "modifier": {
+            "type": "steal_points",
+            "amount": 321
+          }
         }
       ]
     },
@@ -81,33 +98,41 @@
           "value": 100,
           "question": "Назови первую букву алфавита",
           "answer": "А",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 200,
           "question": "Назови вторую букву алфавита",
           "answer": "Б",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 300,
           "question": "Назови третью букву алфавита",
           "answer": "В",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null
         },
         {
           "value": 400,
           "question": "Отдай 200 баллов другому игроку",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "give_points", "amount": 200}
+          "modifier": {
+            "type": "give_points",
+            "amount": 200
+          }
         },
         {
           "value": 500,
           "question": "Можно отвечать на вопросы следующие приблизительно",
           "answer": "",
           "cat_in_bag": false,
-          "modifier": {"type": "manual"}
+          "modifier": {
+            "type": "manual"
+          }
         }
       ]
     }

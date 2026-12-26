@@ -22,6 +22,8 @@ class ModifierHandler:
     """Базовый обработчик. Наследники определяют needs_target и apply."""
 
     needs_target: bool = False
+    label: str = ""                 # ← человекочитаемое название для редактора
+    params: tuple = ()              # ← какие параметры принимает
 
     @classmethod
     def apply(cls, state, modifier_data: Dict[str, Any],
@@ -31,7 +33,8 @@ class ModifierHandler:
 
 class PlusToMinusHandler(ModifierHandler):
     """Текущее количество очков игрока умножается на -1."""
-
+    label = "Плюс на минус"
+    params = ()
     needs_target = False
 
     @classmethod
@@ -44,7 +47,8 @@ class PlusToMinusHandler(ModifierHandler):
 
 class PlusPointsHandler(ModifierHandler):
     """+N баллов игроку (N в modifier_data['amount'])."""
-
+    label = "Плюс N баллов"
+    params = ("amount",)
     needs_target = False
 
     @classmethod
@@ -57,7 +61,8 @@ class PlusPointsHandler(ModifierHandler):
 
 class MinusPointsHandler(ModifierHandler):
     """-N баллов игроку."""
-
+    label = "Минус N баллов"
+    params = ("amount",)
     needs_target = False
 
     @classmethod
@@ -70,7 +75,8 @@ class MinusPointsHandler(ModifierHandler):
 
 class StealPointsHandler(ModifierHandler):
     """Забери N баллов у другого игрока (у жертвы может уйти в минус)."""
-
+    label = "Забери N баллов у другого игрока"
+    params = ("amount",)
     needs_target = True
 
     @classmethod
@@ -88,7 +94,8 @@ class StealPointsHandler(ModifierHandler):
 
 class GivePointsHandler(ModifierHandler):
     """Отдай N баллов другому игроку."""
-
+    label = "Отдай N баллов другому игроку"
+    params = ("amount",)
     needs_target = True
 
     @classmethod
@@ -110,7 +117,8 @@ class ManualHandler(ModifierHandler):
     Ничего не меняет в state — просто возвращает описание, ведущий
     разбирается сам. Описание берётся из `state.current_cell.question`.
     """
-
+    label = "Ручной (без механики)"
+    params = ()
     needs_target = False
 
     @classmethod
