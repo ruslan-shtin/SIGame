@@ -39,3 +39,13 @@ class ContinueAfterAnswer:
 class SelectBank:
     """Выбрать другую базу вопросов (только в фазе SETUP)."""
     path: str
+
+@dataclass(frozen=True)
+class AdjustScore:
+    """Начислить (или списать, если delta<0) очки игроку.
+
+    Разрешено только в фазе BOARD — ведущий может «подкрутить»
+    счёт между вопросами: дать фору, оштрафовать, исправить ошибку.
+    """
+    player: str
+    delta: int

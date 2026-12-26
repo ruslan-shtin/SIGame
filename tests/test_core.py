@@ -23,6 +23,7 @@ import pytest
 
 from commands import (
     AddPlayer,
+    AdjustScore,
     ContinueAfterAnswer,
     Judge,
     SelectCell,
@@ -901,3 +902,86 @@ class TestCatInBag:
         core.apply(Judge(False))
         assert core.state.phase == Phase.QUESTION
         assert core.state.wrong_responders == {"Аня"}
+
+
+# ======================================================================
+#  Ручное начисление очков (AdjustScore)
+# ======================================================================
+
+class TestAdjustScore:
+
+    def test_adjust_adds_points(self, core_in_board):
+        core_in_board.apply(AdjustScore("Аня", 500))
+        assert core_in_board.state.players["Аня"].score == 500
+        assert core_in_board.state.phase == Phase.BOARD       # фаза не меняется
+
+    def test_adjust_subtracts_points(self, core_in_board):
+        core_in_board.apply(AdjustScore("Аня", -300))
+        assert core_in_board.state.players["Аня"].score == -300
+
+    def test_adjust_does_not_change_other_players(self, core_in_board):
+        core_in_board.apply(AdjustScore("Аня", 500))
+        assert core_in_board.state.players["Боря"].score == 0
+
+    def test_adjust_unknown_player_rejected(self, core_in_board):
+        core_in_board.apply(AdjustScore("Вася", 100))
+        assert core_in_board.state.error is not None
+        assert "нет" in core_in_board.state.error.lower()
+        # состояние не изменилось
+        assert core_in_board.state.phase == Phase.BOARD
+
+    def test_adjust_zero_rejected(self, core_in_board):
+        core_in_board.apply(AdjustScore("Аня", 0))
+        assert core_in_board.state.error is not None
+        assert core_in_board.state.players["Аня"].score == 0
+
+    def test_adjust_not_allowed_in_setup(self, core_with_players):
+        core_with_players.apply(AdjustScore("Аня", 100))
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP
+        assert core_with_players.state.players["Аня"].score == 0
+
+    def test_adjust_not_allowed_in_question(self, core_in_question):
+        core_in_question.apply(AdjustScore("Аня", 100))
+        assert core_in_question.state.error is not None
+        assert core_in_question.state.phase == Phase.QUESTION
+
+    def test_adjust_not_allowed_in_judging(self, core_in_judging):
+        core_in_judging.apply(AdjustScore("Аня", 100))
+        assert core_in_judging.state.error is not None
+        assert core_in_judging.state.phase == Phase.JUDGING
+
+    def test_adjust_not_allowed_in_answer_show(self, core_in_question):
+        core_in_question.apply(SkipQuestion())
+        assert core_in_question.state.phase == Phase.ANSWER_SHOW
+        core_in_question.apply(AdjustScore("Аня", 100))
+        assert core_in_question.state.error is not None
+        assert core_in_question.state.phase == Phase.ANSWER_SHOW
+
+    def test_adjust_not_allowed_in_end(self):
+        core = GameCore(bank_loader(("Тема", [100])))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.END
+
+        core.apply(AdjustScore("Аня", 100))
+        assert core.state.error is not None
+        assert core.state.phase == Phase.END
+
+    def test_multiple_adjustments_accumulate(self, core_in_board):
+        core_in_board.apply(AdjustScore("Аня", 100))
+        core_in_board.apply(AdjustScore("Аня", 200))
+        core_in_board.apply(AdjustScore("Аня", -50))
+        assert core_in_board.state.players["Аня"].score == 250
+
+    def test_adjust_preserves_question_points(self, core_in_board):
+        """Ручное начисление не мешает обычной игре: очки суммируются."""
+        core_in_board.apply(AdjustScore("Аня", 1000))     # ручное +1000
+        core_in_board.apply(SelectCell("Космос", 100))
+        core_in_board.apply(SelectResponder("Аня"))
+        core_in_board.apply(Judge(True))                  # обычный +100
+
+        assert core_in_board.state.players["Аня"].score == 1100

@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from commands import (
-    AddPlayer, Judge, Quit, SelectCell, SelectResponder,
+    AddPlayer, AdjustScore, Judge, Quit, SelectCell, SelectResponder,
     SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import Cell, GameState, Phase
@@ -127,17 +127,21 @@ class TerminalVisualizer(Visualizer):
         print("═" * 60)
 
     def _draw_board(self, state: GameState) -> None:
-            print()
-            for i, theme in enumerate(state.themes, 1):
-                parts = []
-                for c in theme.cells:
-                    if c.used:
-                        parts.append("  —  ")
-                    elif c.cat_in_bag:
-                        parts.append(f"[{c.value}★]")     # ★ (U+2605) — BMP
-                    else:
-                        parts.append(f"[{c.value}]")
-                print(f"  {i}. {theme.name:<18} " + "  ".join(parts))
+        print()
+        for i, theme in enumerate(state.themes, 1):
+            parts = []
+            for c in theme.cells:
+                if c.used:
+                    parts.append("  —  ")
+                elif getattr(c, "cat_in_bag", False):
+                    parts.append(f"[{c.value}★]")
+                else:
+                    parts.append(f"[{c.value}]")
+            print(f"  {i}. {theme.name:<18} " + "  ".join(parts))
+
+        print()
+        print("  Начислить очки вручную: 'score <игрок> <число>'")
+        print("  Например: 'score Аня 500' или 'score Аня -200'")
 
     def _draw_question(self, cell: Cell, state: GameState) -> None:
         print()
@@ -232,8 +236,27 @@ class TerminalVisualizer(Visualizer):
 
     def _parse_board(self, line: str, state: GameState):
         parts = line.split()
+        if not parts:
+            return None
+
+        # --- Команда ручного начисления очков ---
+        if parts[0].lower() in ("score", "очки", "баллы"):
+            if len(parts) < 3:
+                self._warn("Формат: 'score <игрок> <число>'")
+                return None
+            # Имя игрока — всё, что между командой и последним токеном
+            player = " ".join(parts[1:-1])
+            try:
+                delta = int(parts[-1])
+            except ValueError:
+                self._warn("Число должно быть целым")
+                return None
+            return AdjustScore(player, delta)
+
+        # --- Обычный выбор ячейки ---
         if len(parts) != 2:
-            self._warn("Формат: '<номер темы> <стоимость>'")
+            self._warn("Формат: '<номер темы> <стоимость>' "
+                    "или 'score <игрок> <число>'")
             return None
         try:
             theme_idx = int(parts[0]) - 1

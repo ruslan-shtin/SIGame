@@ -5,6 +5,7 @@ from typing import Optional
 
 from commands import (
     AddPlayer,
+    AdjustScore,
     ContinueAfterAnswer,
     Judge,
     SelectBank,
@@ -33,6 +34,7 @@ class GameCore:
             SkipQuestion:        self._skip_question,
             ContinueAfterAnswer: self._continue_after_answer,
             SelectBank:          self._select_bank,
+            AdjustScore:         self._adjust_score,
         }
 
     def apply(self, cmd) -> GameState:
@@ -100,6 +102,15 @@ class GameCore:
         # Кот в мешке — сначала выбираем «жертву», потом объявляем вопрос
         self.state.phase = (Phase.CAT_SELECT if cell.cat_in_bag
                             else Phase.QUESTION)
+
+    def _adjust_score(self, cmd: AdjustScore):
+        if self.state.phase != Phase.BOARD:
+            raise CoreError("Начислять очки вручную можно только в фазе выбора вопроса")
+        if cmd.player not in self.state.players:
+            raise CoreError(f"Игрока {cmd.player!r} нет")
+        if cmd.delta == 0:
+            raise CoreError("Изменение очков не может быть нулевым")
+        self.state.players[cmd.player].score += cmd.delta
 
     # ---------------- QUESTION / CAT_SELECT ----------------
 

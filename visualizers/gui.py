@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Optional
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from commands import (
-    AddPlayer, Judge, SelectCell, SelectResponder,
+    AddPlayer, AdjustScore, Judge, SelectCell, SelectResponder,
     SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import GameState, Phase
@@ -39,6 +39,8 @@ class GUIVisualizer(Visualizer):
         # если предыдущая команда завершилась ошибкой.
         self._name_var: Optional[tk.StringVar] = None
         self._responder_var: Optional[tk.StringVar] = None
+        self._adjust_player_var: Optional[tk.StringVar] = None
+        self._adjust_delta_var: Optional[tk.StringVar] = None
 
         self.root.title("Своя игра")
         self.root.geometry("1000x720")
@@ -231,7 +233,7 @@ class GUIVisualizer(Visualizer):
             for col, cell in enumerate(theme.cells, start=1):
                 used = cell.used
                 text = str(cell.value) if not used else "—"
-                if cell.cat_in_bag and not used:
+                if getattr(cell, "cat_in_bag", False) and not used:
                     text = f"{cell.value} ★"
                 tk.Button(
                     board,
@@ -245,6 +247,78 @@ class GUIVisualizer(Visualizer):
                     command=(lambda t=theme.name, v=cell.value:
                             self._execute(SelectCell(t, v))),
                 ).grid(row=row, column=col, padx=3, pady=3)
+        
+        # --- Панель ручного начисления очков ---
+        if state.players:
+            self._build_adjust_frame(state)
+
+    def _build_adjust_frame(self, state: GameState) -> None:
+        """Панель «Начислить очки вручную» в фазе BOARD."""
+        adjust = tk.LabelFrame(
+            self.content, text="Начислить очки вручную",
+            padx=10, pady=8,
+        )
+        adjust.pack(fill="x", pady=(15, 0), padx=10)
+
+        # --- переменные формы (переживают перерисовку) ---
+        if self._adjust_player_var is None:
+            self._adjust_player_var = tk.StringVar()
+        if self._adjust_delta_var is None:
+            self._adjust_delta_var = tk.StringVar(value="100")
+
+        # если выбранный ранее игрок исчез (или не выбран) — ставим первого
+        players_list = list(state.players.keys())
+        if self._adjust_player_var.get() not in players_list:
+            self._adjust_player_var.set(players_list[0])
+
+        tk.Label(adjust, text="Добавить игроку",
+                font=("Arial", 11)).pack(side="left", padx=(0, 4))
+
+        ttk.Combobox(
+            adjust, textvariable=self._adjust_player_var,
+            values=players_list, state="readonly", width=18,
+            font=("Arial", 11),
+        ).pack(side="left", padx=4)
+
+        ttk.Entry(
+            adjust, textvariable=self._adjust_delta_var, width=8,
+            font=("Arial", 11),
+        ).pack(side="left", padx=4)
+
+        tk.Label(adjust, text="очков",
+                font=("Arial", 11)).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            adjust, text="Применить",
+            font=("Arial", 11, "bold"),
+            command=self._apply_adjust,
+        ).pack(side="left", padx=4)
+
+        tk.Label(
+            adjust,
+            text="(положительное — начислить, отрицательное — списать)",
+            font=("Arial", 9), fg="#7f8c8d",
+        ).pack(side="left", padx=10)
+
+
+    def _apply_adjust(self) -> None:
+        """Обработчик кнопки «Применить» в панели ручного начисления."""
+        if self._adjust_player_var is None or self._adjust_delta_var is None:
+            return
+        name = self._adjust_player_var.get()
+        if not name:
+            return
+        try:
+            delta = int(self._adjust_delta_var.get())
+        except ValueError:
+            messagebox.showerror(
+                "Ошибка", "Число очков должно быть целым (например 100 или -50)"
+            )
+            return
+        if delta == 0:
+            messagebox.showerror("Ошибка", "Изменение очков не может быть нулевым")
+            return
+        self._execute(AdjustScore(name, delta))
 
     # ==============================================================
     #  QUESTION — показ вопроса, выбор отвечающего
