@@ -37,8 +37,8 @@ class _QuestionDialog(simpledialog.Dialog):
 
         ttk.Label(master, text="Стоимость:").grid(row=1, column=0, sticky="w", pady=2)
         self.value_var = tk.StringVar(value="100")
-        ttk.Entry(master, textvariable=self.value_var, width=10).grid(
-            row=1, column=1, sticky="w", pady=2)
+        self.value_entry = ttk.Entry(master, textvariable=self.value_var, width=10)
+        self.value_entry.grid(row=1, column=1, sticky="w", pady=2)
 
         ttk.Label(master, text="Вопрос:").grid(row=2, column=0, sticky="nw", pady=2)
         self.question_text = tk.Text(master, height=5, width=55, wrap="word")
@@ -48,7 +48,7 @@ class _QuestionDialog(simpledialog.Dialog):
         self.answer_text = tk.Text(master, height=3, width=55, wrap="word")
         self.answer_text.grid(row=3, column=1, columnspan=2, sticky="we", pady=2)
 
-        return self.value_var  # фокус
+        return self.value_entry  # фокус
 
     def validate(self):
         if not self.theme_var.get():
