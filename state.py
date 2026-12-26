@@ -55,6 +55,7 @@ class Phase(Enum):
     BOARD    = auto()     # ждём выбор ячейки (select_cell)
     QUESTION = auto()     # показан вопрос, ждём отвечающего (select_responder)
     CAT_SELECT  = auto()   # «кот в мешке»: назначаем «жертву» до объявления вопроса
+    MODIFIER_TARGET = auto()   # выбор жертвы/получателя модификатора
     JUDGING  = auto()     # отвечающий выбран, ждём вердикт (judge)
     ANSWER_SHOW = auto()  # показ правильного ответа
     END      = auto()     # все ячейки сыграны
@@ -97,6 +98,7 @@ class Cell:
     answer: str
     used: bool = False
     cat_in_bag: bool = False
+    modifier: Optional[dict] = None
 
 
 @dataclass
@@ -151,6 +153,7 @@ class GameState:
     current_responder: Optional[str] = None
     wrong_responders: set[str] = field(default_factory=set)
     error: Optional[str] = None
+    info: Optional[str] = None 
 
     # Путь к файлу базы вопросов, выбранный пользователем.
     # None → будет использован путь по умолчанию, зашитый в load_bank.

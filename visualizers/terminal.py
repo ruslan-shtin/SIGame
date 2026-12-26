@@ -13,8 +13,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from commands import (
-    AddPlayer, AdjustScore, Judge, Quit, SelectCell, SelectResponder,
-    SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
+    AddPlayer, AdjustScore, ContinueAfterAnswer, Judge, Quit, 
+    SelectBank, SelectCell, SelectModifierTarget, SelectResponder,
+    SkipQuestion,  StartGame,
 )
 from state import Cell, GameState, Phase
 from visualizers.base import Visualizer
@@ -110,6 +111,9 @@ class TerminalVisualizer(Visualizer):
         if state.current_cell is not None:
             self._draw_question(state.current_cell, state)
 
+        if state.info:
+            print(f"\n  ℹ  {state.info}")
+
         if state.error:
             print(f"\n  ⚠  {state.error}")
 
@@ -133,6 +137,8 @@ class TerminalVisualizer(Visualizer):
             for c in theme.cells:
                 if c.used:
                     parts.append("  —  ")
+                elif c.modifier is not None:
+                    parts.append(f"[{c.value}M]")
                 elif getattr(c, "cat_in_bag", False):
                     parts.append(f"[{c.value}★]")
                 else:
@@ -145,6 +151,22 @@ class TerminalVisualizer(Visualizer):
 
     def _draw_question(self, cell: Cell, state: GameState) -> None:
         print()
+        if state.phase == Phase.QUESTION and cell.modifier is not None:
+                print(f"  ┌─ {cell.theme} / {cell.value}   [МОДИФИКАТОР]")
+                print(f"  │ {cell.question}")
+                print("  │")
+                print("  │   Выберите игрока, который получит модификатор.")
+                print("  └" + "─" * 50)
+                return
+
+        if state.phase == Phase.MODIFIER_TARGET and cell.modifier is not None:
+            print(f"  ┌─ {cell.theme} / {cell.value}   [МОДИФИКАТОР]")
+            print(f"  │ {cell.question}")
+            print(f"  │ Получатель: {state.current_responder}")
+            print("  │   Выберите второго игрока (цель модификатора).")
+            print("  └" + "─" * 50)
+            return
+
         if state.phase == Phase.CAT_SELECT:
             print(f"  ┌─ {cell.theme} / {cell.value}")
             print("  │")
@@ -188,6 +210,7 @@ class TerminalVisualizer(Visualizer):
             Phase.BOARD:       "Тема и стоимость (например '1 200'): ",
             Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
             Phase.CAT_SELECT:  "КОТ В МЕШКЕ! Кто отвечает (номер или имя): ",
+            Phase.MODIFIER_TARGET: "Цель модификатора (номер или имя): ",
             Phase.JUDGING:     "Ответ верный? (y/n): ",
             Phase.ANSWER_SHOW: "Enter — далее: ",
             Phase.END:         "Enter — выход: ",
@@ -209,6 +232,8 @@ class TerminalVisualizer(Visualizer):
             return self._parse_board(line, state)
         if phase in (Phase.QUESTION, Phase.CAT_SELECT):
             return self._parse_question(line, state)
+        if phase == Phase.MODIFIER_TARGET:
+            return self._parse_modifier_target(line, state)
         if phase == Phase.JUDGING:
             return self._parse_judging(line)
         if phase == Phase.ANSWER_SHOW:
@@ -272,10 +297,15 @@ class TerminalVisualizer(Visualizer):
 
     def _parse_question(self, line: str, state: GameState):
         low = line.lower()
+        cell = state.current_cell
+        is_modifier = cell is not None and cell.modifier is not None
 
         # Skip разрешён только в QUESTION, не в CAT_SELECT
-        if state.phase == Phase.QUESTION and low in ("skip", "s", "пропустить", ""):
+        if state.phase == Phase.QUESTION and not is_modifier and low in ("skip", "s", "пропустить", ""):
             return SkipQuestion()
+        if is_modifier and low in ("skip", "s", "пропустить", ""):
+            self._warn("Нельзя пропустить модификатор — выберите игрока")
+            return None
 
         if not line and state.phase == Phase.CAT_SELECT:
             self._warn("Нужно выбрать игрока — отказаться нельзя")
@@ -299,6 +329,30 @@ class TerminalVisualizer(Visualizer):
             return SelectResponder(line)
         if line in state.wrong_responders:
             self._warn(f"Игрок «{line}» уже отвечал неправильно")
+            return None
+        self._warn(f"Нет игрока с именем «{line}»")
+        return None
+
+    def _parse_modifier_target(self, line: str, state: GameState):
+        responder = state.current_responder
+        candidates = [n for n in state.players if n != responder]
+
+        if not line:
+            return None
+
+        try:
+            idx = int(line) - 1
+        except ValueError:
+            idx = None
+        if idx is not None:
+            if 0 <= idx < len(candidates):
+                return SelectModifierTarget(candidates[idx])
+            self._warn(f"Нет игрока №{idx + 1}")
+            return None
+        if line in candidates:
+            return SelectModifierTarget(line)
+        if line == responder:
+            self._warn("Нельзя выбрать того же игрока")
             return None
         self._warn(f"Нет игрока с именем «{line}»")
         return None

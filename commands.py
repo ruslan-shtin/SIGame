@@ -49,3 +49,8 @@ class AdjustScore:
     """
     player: str
     delta: int
+
+@dataclass(frozen=True)
+class SelectModifierTarget:
+    """Выбрать игрока — цель модификатора (украсть / отдать)."""
+    player: str

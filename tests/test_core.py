@@ -27,6 +27,7 @@ from commands import (
     ContinueAfterAnswer,
     Judge,
     SelectCell,
+    SelectModifierTarget,
     SelectResponder,
     SkipQuestion,
     StartGame,
@@ -40,25 +41,43 @@ from state import Cell, Phase, Theme
 # ======================================================================
 
 def make_bank(*themes) -> List[Theme]:
-    """Фабрика банка. Каждая тема — либо (name, [values]),
-    либо (name, [values], {cat_in_bag_values}).
+    """Фабрика банка.
 
-    Примеры:
-        make_bank(("Космос", [100, 200]))
-        make_bank(("Космос", [100, 200], {200}))  # 200 — кот в мешке
+    Каждая тема — либо:
+      * (name, values)
+      * (name, values, set_of_cat_values)       — кот в мешке (set)
+      * (name, values, {value: modifier_dict})  — модификаторы (dict)
+      * (name, values, {'cat_values': ..., 'modifiers': ...})  — оба вместе
+
+    Тип третьего аргумента определяет смысл: set → cat_in_bag,
+    dict → модификаторы (или оба поля явно).
     """
     result = []
     for item in themes:
-        if len(item) == 2:
-            name, values = item
-            cat_values: set[int] = set()
-        else:
-            name, values, cat_values = item
-            cat_values = set(cat_values)
+        name = item[0]
+        values = item[1]
+        cat_values: set = set()
+        modifiers: dict = {}
+
+        if len(item) >= 3:
+            extra = item[2]
+            if isinstance(extra, set):
+                cat_values = set(extra)
+            elif isinstance(extra, dict):
+                if 'cat_values' in extra or 'modifiers' in extra:
+                    cat_values = set(extra.get('cat_values', set()))
+                    modifiers = extra.get('modifiers', {})
+                else:
+                    # {value: modifier_dict}
+                    modifiers = extra
+
         cells = [
-            Cell(theme=name, value=v,
-                 question=f"Q{v}", answer=f"A{v}",
-                 cat_in_bag=(v in cat_values))
+            Cell(
+                theme=name, value=v,
+                question=f"Q{v}", answer=f"A{v}",
+                cat_in_bag=(v in cat_values),
+                modifier=modifiers.get(v),
+            )
             for v in values
         ]
         result.append(Theme(name=name, cells=cells))
@@ -770,9 +789,10 @@ class TestCatInBag:
         core.apply(StartGame())
         core.apply(SelectCell("Космос", 200))          # кот в мешке
         assert core.state.phase == Phase.CAT_SELECT
-        assert core.state.current_cell is not None
-        assert core.state.current_cell.value == 200
-        assert core.state.current_cell.cat_in_bag is True
+        cell = core.state.current_cell
+        assert cell is not None
+        assert cell.value == 200
+        assert cell.cat_in_bag is True
         assert core.state.current_responder is None
         assert core.state.wrong_responders == set()
 
@@ -985,3 +1005,155 @@ class TestAdjustScore:
         core_in_board.apply(Judge(True))                  # обычный +100
 
         assert core_in_board.state.players["Аня"].score == 1100
+
+
+# ======================================================================
+#  Модификаторы
+# ======================================================================
+
+class TestModifiers:
+
+    def _core_with(self, modifier_dict):
+        """Один игрок, одна ячейка с модификатором."""
+        return GameCore(bank_loader(
+            ("Тема", [100], {100: modifier_dict})
+        ))
+
+    def test_select_modifier_cell_goes_to_question(self):
+        core = self._core_with({"type": "plus_points", "amount": 1000})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.QUESTION
+        cell = core.state.current_cell
+        assert cell is not None                        # ← сужение
+        assert cell.modifier is not None
+
+    def test_skip_not_allowed_for_modifier(self):
+        core = self._core_with({"type": "plus_to_minus"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SkipQuestion())
+        assert core.state.error is not None
+        assert core.state.phase == Phase.QUESTION
+
+    def test_plus_to_minus(self):
+        core = self._core_with({"type": "plus_to_minus"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(AdjustScore("Аня", 500))          # сначала +500
+        # переходим в BOARD и выбираем модификатор
+        # (но AdjustScore работает только в BOARD — можно звать до SelectCell)
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == -500
+        assert core.state.phase == Phase.END          # последняя ячейка
+
+    def test_plus_points(self):
+        core = self._core_with({"type": "plus_points", "amount": 1000})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == 1000
+        assert core.state.phase == Phase.END
+        assert core.state.info is not None
+
+    def test_minus_points(self):
+        core = self._core_with({"type": "minus_points", "amount": 777})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == -777
+
+    def test_steal_requires_target(self):
+        core = self._core_with({"type": "steal_points", "amount": 321})
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.phase == Phase.MODIFIER_TARGET
+        assert core.state.players["Аня"].score == 0  # ещё не применилось
+        assert core.state.players["Боря"].score == 0
+
+    def test_steal_transfers_points(self):
+        core = self._core_with({"type": "steal_points", "amount": 321})
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(SelectModifierTarget("Боря"))
+        assert core.state.players["Аня"].score == 321
+        assert core.state.players["Боря"].score == -321
+        assert core.state.phase == Phase.END
+
+    def test_steal_cannot_target_self(self):
+        core = self._core_with({"type": "steal_points", "amount": 321})
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(SelectModifierTarget("Аня"))
+        assert core.state.error is not None
+        assert core.state.phase == Phase.MODIFIER_TARGET
+
+    def test_give_transfers_points(self):
+        core = self._core_with({"type": "give_points", "amount": 200})
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(SelectModifierTarget("Боря"))
+        assert core.state.players["Аня"].score == -200
+        assert core.state.players["Боря"].score == 200
+
+    def test_manual_modifier_leaves_scores(self):
+        core = self._core_with({"type": "manual"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == 0
+        assert core.state.phase == Phase.END
+        assert core.state.info is not None
+        assert "Модификатор" in core.state.info
+
+    def test_unknown_modifier_type_becomes_core_error(self):
+        core = self._core_with({"type": "nonexistent"})
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.error is not None
+        # ошибка — но state остаётся в QUESTION (модификатор не применён)
+        assert core.state.phase == Phase.QUESTION
+
+    def test_modifier_does_not_allow_skip_after_wrong_context(self):
+        """Проверка: ошибка в соседнем вопросе не должна влиять на модификатор."""
+        # модификатор на 100, обычный вопрос на 200
+        core = GameCore(bank_loader(
+            ("Тема", [100, 200], {100: {"type": "plus_points", "amount": 100}})
+        ))
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+
+        # сначала обычный вопрос с ошибкой
+        core.apply(SelectCell("Тема", 200))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))                       # Аня -200 → QUESTION
+        core.apply(SkipQuestion())                     # → ANSWER_SHOW
+        core.apply(ContinueAfterAnswer())              # → BOARD
+
+        # теперь модификатор
+        core.apply(SelectCell("Тема", 100))
+        assert core.state.phase == Phase.QUESTION
+        assert core.state.wrong_responders == set()
+        core.apply(SelectResponder("Аня"))
+        assert core.state.players["Аня"].score == -100  # -200 + 100

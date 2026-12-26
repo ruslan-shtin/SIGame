@@ -10,10 +10,12 @@ from commands import (
     Judge,
     SelectBank,
     SelectCell,
+    SelectModifierTarget,
     SelectResponder,
     SkipQuestion,
     StartGame,
 )
+from modifiers import get_handler, needs_target
 from state import GameState, Phase, Player
 
 
@@ -29,6 +31,7 @@ class GameCore:
             AddPlayer:           self._add_player,
             StartGame:           self._start_game,
             SelectCell:          self._select_cell,
+            SelectModifierTarget: self._select_modifier_target,
             SelectResponder:     self._select_responder,
             Judge:               self._judge,
             SkipQuestion:        self._skip_question,
@@ -39,6 +42,7 @@ class GameCore:
 
     def apply(self, cmd) -> GameState:
         self.state.error = None
+        self.state.info = None
         handler = self._handlers.get(type(cmd))
         if handler is None:
             self.state.error = f"Неизвестная команда: {cmd!r}"
@@ -99,9 +103,14 @@ class GameCore:
         self.state.current_cell = cell
         self.state.current_responder = None
         self.state.wrong_responders.clear()
-        # Кот в мешке — сначала выбираем «жертву», потом объявляем вопрос
-        self.state.phase = (Phase.CAT_SELECT if cell.cat_in_bag
-                            else Phase.QUESTION)
+
+        # Модификатор — сразу в QUESTION (выбор «жертвы»), cat_in_bag игнорируется
+        if cell.modifier is not None:
+            self.state.phase = Phase.QUESTION
+        elif cell.cat_in_bag:
+            self.state.phase = Phase.CAT_SELECT
+        else:
+            self.state.phase = Phase.QUESTION
 
     def _adjust_score(self, cmd: AdjustScore):
         if self.state.phase != Phase.BOARD:
@@ -119,6 +128,25 @@ class GameCore:
             raise CoreError("Сейчас нет активного вопроса")
         if cmd.player not in self.state.players:
             raise CoreError(f"Игрока {cmd.player!r} нет")
+
+        cell = self.state.current_cell
+
+        # --- Модификатор: responder получает эффект ---
+        if (self.state.phase == Phase.QUESTION
+                and cell is not None
+                and cell.modifier is not None):
+            try:
+                handler = get_handler(cell.modifier)
+            except Exception as e:
+                raise CoreError(f"Ошибка модификатора: {e}")
+            self.state.current_responder = cmd.player
+            if handler.needs_target:
+                self.state.phase = Phase.MODIFIER_TARGET
+            else:
+                self._apply_modifier_finish(cell, cmd.player, target=None)
+            return
+
+        # --- Обычный вопрос / кот в мешке ---
         if self.state.phase == Phase.QUESTION and \
                 cmd.player in self.state.wrong_responders:
             raise CoreError(f"Игрок {cmd.player!r} уже отвечал неправильно")
@@ -129,8 +157,41 @@ class GameCore:
         # Skip запрещён в CAT_SELECT — там «жертву» уже назначить нельзя пропустить
         if self.state.phase != Phase.QUESTION:
             raise CoreError("Сейчас нельзя пропустить вопрос")
+        cell = self.state.current_cell
+        if cell is not None and cell.modifier is not None:
+            raise CoreError("Нельзя пропустить модификатор — выберите игрока")
         self.state.current_responder = None
         self.state.phase = Phase.ANSWER_SHOW
+
+    def _select_modifier_target(self, cmd: SelectModifierTarget):
+        if self.state.phase != Phase.MODIFIER_TARGET:
+            raise CoreError("Сейчас не нужно выбирать цель модификатора")
+        if cmd.player not in self.state.players:
+            raise CoreError(f"Игрока {cmd.player!r} нет")
+        if cmd.player == self.state.current_responder:
+            raise CoreError("Нельзя выбрать того же игрока")
+        cell = self.state.current_cell
+        if cell is None or cell.modifier is None:
+            raise CoreError("Состояние повреждено: нет активного модификатора")
+        self._apply_modifier_finish(cell, self.state.current_responder, cmd.player)
+
+
+    def _apply_modifier_finish(self, cell, responder, target):
+        """Применить модификатор и перейти в BOARD/END."""
+        try:
+            handler = get_handler(cell.modifier)
+            description = handler.apply(self.state, cell.modifier, responder, target)
+        except CoreError:
+            raise
+        except Exception as e:
+            raise CoreError(f"Ошибка применения модификатора: {e}")
+
+        self.state.info = description
+        self.state.current_cell = None
+        self.state.current_responder = None
+        self.state.wrong_responders.clear()
+        self.state.phase = (Phase.END if self.state.all_cells_used()
+                            else Phase.BOARD)
 
     # ---------------- JUDGING ----------------
 

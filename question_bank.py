@@ -30,6 +30,7 @@ class Cell:
     question: str = ""
     answer: str = ""
     cat_in_bag: bool = False
+    modifier: Optional[dict] = None
 
 
 @dataclass
@@ -70,6 +71,7 @@ class QuestionBank:
                     c.get("question", ""), 
                     c.get("answer", ""),
                     cat_in_bag=c.get("cat_in_bag", False),
+                    modifier=c.get("modifier"),
                     ) for c in t.get("cells", [])]
             )
             for t in data.get("themes", [])
@@ -205,6 +207,7 @@ def to_state_themes(bank_themes) -> list[StateTheme]:
                     question=c.question, 
                     answer=c.answer,
                     cat_in_bag=getattr(c, "cat_in_bag", False),
+                    modifier=getattr(c, "modifier", None),
                 )
                 for c in t.cells],
         )

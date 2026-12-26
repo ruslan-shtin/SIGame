@@ -17,7 +17,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from commands import (
-    AddPlayer, AdjustScore, Judge, SelectCell, SelectResponder,
+    AddPlayer, AdjustScore, Judge, SelectCell, SelectModifierTarget, SelectResponder,
     SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import GameState, Phase
@@ -81,7 +81,12 @@ class GUIVisualizer(Visualizer):
     def render(self, state: GameState) -> None:
         self._render_header(state)
         self._render_content(state)
-        self.status_var.set(f"⚠  {state.error}" if state.error else "")
+        if state.error:
+            self.status_var.set(f"⚠  {state.error}")
+        elif state.info:
+            self.status_var.set(f"ℹ  {state.info}")
+        else:
+            self.status_var.set("")
 
     # ==============================================================
     #  Header
@@ -131,6 +136,8 @@ class GUIVisualizer(Visualizer):
             self._build_question_ui(state)
         elif state.phase == Phase.CAT_SELECT:
             self._build_cat_select_ui(state)
+        elif state.phase == Phase.MODIFIER_TARGET:
+            self._build_modifier_target_ui(state)
         elif state.phase == Phase.JUDGING:
             self._build_judging_ui(state)
         elif state.phase == Phase.ANSWER_SHOW:
@@ -233,8 +240,11 @@ class GUIVisualizer(Visualizer):
             for col, cell in enumerate(theme.cells, start=1):
                 used = cell.used
                 text = str(cell.value) if not used else "—"
-                if getattr(cell, "cat_in_bag", False) and not used:
-                    text = f"{cell.value} ★"
+                if not used:
+                    if cell.modifier is not None:
+                        text = f"{cell.value}M"
+                    elif cell.cat_in_bag:
+                        text = f"{cell.value} ★"
                 tk.Button(
                     board,
                     text=text,
@@ -329,6 +339,12 @@ class GUIVisualizer(Visualizer):
         if cell is None:
             return
 
+        # --- Модификатор ---
+        if cell.modifier is not None:
+            self._build_modifier_responder_ui(state, cell)
+            return
+
+        # --- Обычный вопрос ---
         tk.Label(self.content, text=f"{cell.theme} — {cell.value}",
                 font=("Arial", 16, "bold")).pack(pady=(0, 10))
 
@@ -399,7 +415,98 @@ class GUIVisualizer(Visualizer):
         tk.Button(self.content, text="Пропустить", font=("Arial", 12),
                 command=lambda: self._execute(SkipQuestion())
                 ).pack(pady=10)
-      
+
+    def _build_modifier_responder_ui(self, state: GameState, cell) -> None:
+        tk.Label(self.content, text=f"{cell.theme} — {cell.value}   МОДИФИКАТОР",
+                font=("Arial", 16, "bold"), fg="#8e44ad").pack(pady=(0, 10))
+
+        q_frame = tk.LabelFrame(self.content, text="Модификатор", padx=10, pady=10)
+        q_frame.pack(fill="x", pady=5)
+        tk.Label(q_frame, text=cell.question, font=("Arial", 18),
+                wraplength=800, justify="center").pack()
+
+        tk.Label(self.content, text="Кто получит модификатор?",
+                font=("Arial", 12)).pack(pady=(20, 5))
+
+        available = list(state.players)   # все игроки, ошибок ещё нет
+
+        if len(state.players) < 6:
+            players_frame = tk.Frame(self.content)
+            players_frame.pack(pady=10)
+            numbered = []
+            for i, name in enumerate(available, start=1):
+                tk.Button(
+                    players_frame, text=f"[{i}] ● {name}",
+                    font=("Arial", 12, "bold"), width=16, height=2,
+                    bg="#8e44ad", fg="white", activebackground="#6c3483",
+                    command=lambda n=name: self._execute(SelectResponder(n)),
+                ).pack(side="left", padx=4)
+                numbered.append((i, name))
+            self._bind_number_keys(numbered)
+        else:
+            if self._responder_var is None:
+                self._responder_var = tk.StringVar()
+            var = self._responder_var                          # ← добавить
+            if var.get() not in available:
+                var.set(available[0])
+            ttk.Combobox(self.content, textvariable=var,
+                        values=available, state="readonly",
+                        font=("Arial", 12), width=30).pack(pady=5)
+            tk.Button(self.content, text="Получит модификатор",
+                    font=("Arial", 12, "bold"),
+                    command=lambda v=var: self._execute(       # ← захват v
+                        SelectResponder(v.get()))
+                    ).pack(pady=5)
+        # Кнопки «Пропустить» здесь нет — пропустить модификатор нельзя.
+
+    def _build_modifier_target_ui(self, state: GameState) -> None:
+        cell = state.current_cell
+        if cell is None or cell.modifier is None:
+            return
+
+        tk.Label(self.content, text=f"{cell.theme} — {cell.value}   МОДИФИКАТОР",
+                font=("Arial", 16, "bold"), fg="#8e44ad").pack(pady=(0, 10))
+
+        q_frame = tk.LabelFrame(self.content, text="Модификатор", padx=10, pady=10)
+        q_frame.pack(fill="x", pady=5)
+        tk.Label(q_frame, text=cell.question, font=("Arial", 16),
+                wraplength=800, justify="center").pack()
+
+        tk.Label(self.content,
+                text=f"Получатель: {state.current_responder}",
+                font=("Arial", 14, "bold"), fg="#3498db").pack(pady=10)
+
+        tk.Label(self.content,
+                text="Выберите второго игрока (цель модификатора):",
+                font=("Arial", 12)).pack(pady=(10, 5))
+
+        candidates = [n for n in state.players if n != state.current_responder]
+
+        if len(state.players) < 6:
+            players_frame = tk.Frame(self.content)
+            players_frame.pack(pady=10)
+            for name in candidates:
+                tk.Button(
+                    players_frame, text=f"● {name}",
+                    font=("Arial", 12, "bold"), width=14, height=2,
+                    bg="#e67e22", fg="white", activebackground="#d35400",
+                    command=lambda n=name: self._execute(SelectModifierTarget(n)),
+                ).pack(side="left", padx=4)
+        else:
+            if self._responder_var is None:
+                self._responder_var = tk.StringVar()
+            var = self._responder_var                          # ← локальная, тип StringVar
+            if var.get() not in candidates:
+                var.set(candidates[0])
+            ttk.Combobox(self.content, textvariable=var,
+                        values=candidates, state="readonly",
+                        font=("Arial", 12), width=30).pack(pady=5)
+            tk.Button(self.content, text="Выбрать цель",
+                    font=("Arial", 12, "bold"),
+                    command=lambda v=var: self._execute(       # ← захват локальной
+                        SelectModifierTarget(v.get()))
+                    ).pack(pady=5)
+
     def _build_answer_show_ui(self, state: GameState) -> None:
         cell = state.current_cell
         if cell is None:
@@ -477,20 +584,19 @@ class GUIVisualizer(Visualizer):
             self._bind_number_keys(numbered)
 
         else:
-            initial = ""
-            if state.error and self._responder_var is not None:
-                initial = self._responder_var.get()
-            if initial not in all_players:
-                initial = all_players[0]
-            self._responder_var = tk.StringVar(value=initial)
-
-            ttk.Combobox(self.content, textvariable=self._responder_var,
+            if self._responder_var is None:
+                self._responder_var = tk.StringVar()
+            var = self._responder_var                          # ← добавить
+            if var.get() not in all_players:
+                var.set(all_players[0])
+            ttk.Combobox(self.content, textvariable=var,
                         values=all_players, state="readonly",
                         font=("Arial", 12), width=30).pack(pady=5)
-
             tk.Button(self.content, text="Назначить",
                     font=("Arial", 12, "bold"),
-                    command=self._submit_responder).pack(pady=5)
+                    command=lambda v=var: self._execute(       # ← захват v
+                        SelectResponder(v.get()))
+                    ).pack(pady=5)
 
     def _submit_responder(self) -> None:
         if self._responder_var is None:
