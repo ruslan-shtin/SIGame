@@ -15,6 +15,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 import tkinter as tk
 from tkinter import messagebox, ttk
+from pathlib import Path
+
+try:
+    from PIL import Image, ImageTk
+    _HAS_PIL = True
+except ImportError:
+    _HAS_PIL = False
 
 from commands import (
     AddPlayer, AdjustScore, Judge, SelectCell, SelectModifierTarget, SelectResponder,
@@ -41,6 +48,7 @@ class GUIVisualizer(Visualizer):
         self._responder_var: Optional[tk.StringVar] = None
         self._adjust_player_var: Optional[tk.StringVar] = None
         self._adjust_delta_var: Optional[tk.StringVar] = None
+        self._photo_refs: list = []
 
         self.root.title("Своя игра")
         self.root.geometry("1000x720")
@@ -124,6 +132,7 @@ class GUIVisualizer(Visualizer):
         # Клавиши 1-5 снимаются при каждой смене фазы.
         # Их заново привяжет _build_question_ui, если игроков < 6.
         self._unbind_number_keys()
+        self._photo_refs.clear()      # старые картинки уничтожены — ссылки можно отпустить
 
         for w in self.content.winfo_children():
             w.destroy()
@@ -144,6 +153,35 @@ class GUIVisualizer(Visualizer):
             self._build_answer_show_ui(state)
         elif state.phase == Phase.END:
             self._build_end_ui(state)
+
+    def _render_image(self, parent, cell) -> None:
+        """Показать картинку из cell.image (если задана) в родителе `parent`."""
+        if not cell.image:
+            return
+        path = Path(cell.image)
+        if not path.exists():
+            tk.Label(parent,
+                    text=f"[Картинка не найдена: {path}]",
+                    fg="#c0392b").pack(pady=5)
+            return
+        if not _HAS_PIL:
+            tk.Label(parent,
+                    text=f"[Картинка: {path.name}]  "
+                        f"(установите Pillow для показа)",
+                    fg="#7f8c8d").pack(pady=5)
+            return
+        try:
+            img = Image.open(path)
+            img.thumbnail((500, 400))
+            photo = ImageTk.PhotoImage(img)
+            lbl = tk.Label(parent, image=photo, bg="white",
+                        relief="solid", borderwidth=1)
+            lbl.pack(pady=5)
+            self._photo_refs.append(photo)   # держим ссылку, чтобы Tk не удалил
+        except Exception as e:
+            tk.Label(parent,
+                    text=f"[Не удалось открыть {path.name}: {e}]",
+                    fg="#c0392b").pack(pady=5)
 
     # ==============================================================
     #  SETUP — набор игроков
@@ -352,6 +390,7 @@ class GUIVisualizer(Visualizer):
         q_frame.pack(fill="x", pady=5)
         tk.Label(q_frame, text=cell.question, font=("Arial", 18),
                 wraplength=800, justify="center").pack()
+        self._render_image(q_frame, cell)
 
         if state.wrong_responders:
             wrong = ", ".join(sorted(state.wrong_responders))
@@ -519,6 +558,7 @@ class GUIVisualizer(Visualizer):
         q_frame.pack(fill="x", pady=5)
         tk.Label(q_frame, text=cell.question, font=("Arial", 16),
                 wraplength=800, justify="center").pack()
+        self._render_image(q_frame, cell)
 
         a_frame = tk.LabelFrame(self.content, text="Правильный ответ", padx=10, pady=10)
         a_frame.pack(fill="x", pady=5)
@@ -641,21 +681,20 @@ class GUIVisualizer(Visualizer):
         tk.Label(self.content, text=title,
                 font=("Arial", 16, "bold")).pack(pady=(0, 10))
 
-        tk.Label(
-            self.content,
-            text=f"{cell.theme} — {cell.value}",
-            font=("Arial", 16, "bold"),
-        ).pack(pady=(0, 10))
+        # tk.Label(
+        #     self.content,
+        #     text=f"{cell.theme} — {cell.value}",
+        #     font=("Arial", 16, "bold"),
+        # ).pack(pady=(0, 10))
 
-        q_frame = tk.LabelFrame(
-            self.content, text="Вопрос", padx=10, pady=10,
-        )
+        q_frame = tk.LabelFrame(self.content, text="Вопрос", padx=10, pady=10)
         q_frame.pack(fill="x", pady=5)
         tk.Label(
             q_frame, text=cell.question,
             font=("Arial", 16), wraplength=800,
             justify="center",
         ).pack()
+        self._render_image(q_frame, cell)
 
         a_frame = tk.LabelFrame(
             self.content, text="Правильный ответ",

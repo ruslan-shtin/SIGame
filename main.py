@@ -48,7 +48,7 @@ def load_bank(path: Optional[str]):
     bank = QuestionBank(Path(path))
     if not bank.themes:
         raise RuntimeError(f"Банк вопросов пуст: {path}")
-    return to_state_themes(bank.themes)
+    return to_state_themes(bank.themes, bank.images_dir)
 
 
 # ======================================================================

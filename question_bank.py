@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 # ---- путь по умолчанию к базе ----
 DEFAULT_PATH = Path("data/bank.json")
@@ -31,6 +31,7 @@ class Cell:
     answer: str = ""
     cat_in_bag: bool = False
     modifier: Optional[dict] = None
+    image: Optional[str] = None
 
 
 @dataclass
@@ -54,36 +55,94 @@ class QuestionBank:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.themes: list[Theme] = []
+        self.images_dir: Optional[Path] = None
         self.load()
 
     # ----- I/O -----
 
     def load(self) -> None:
+        """Прочитать банк с диска.
+
+        Формат JSON:
+            {
+            "images_dir": "imgs",              # опционально
+            "themes": [
+                {
+                "name": "Космос",
+                "cells": [
+                    {
+                    "value": 100,
+                    "question": "...",
+                    "answer": "...",
+                    "cat_in_bag": false,       # опционально, default False
+                    "modifier": {...},         # опционально, default None
+                    "image": "pic.png"         # опционально, default None
+                    }
+                ]
+                }
+            ]
+            }
+
+        Все опциональные поля читаются с дефолтами — старые/рукописные
+        банки без новых полей должны открываться без ошибок.
+
+        Если файла нет — банк пустой, images_dir = None.
+        Если поле "images_dir" есть и путь относительный — он резолвится
+        относительно папки, где лежит сам bank.json.
+        """
         if not self.path.exists():
             self.themes = []
+            self.images_dir = None
             return
+
         data = json.loads(self.path.read_text(encoding="utf-8"))
+
+        # --- темы и ячейки ---
         self.themes = [
             Theme(
                 name=t["name"],
-                cells=[Cell(
-                    c["value"], 
-                    c.get("question", ""), 
-                    c.get("answer", ""),
-                    cat_in_bag=c.get("cat_in_bag", False),
-                    modifier=c.get("modifier"),
-                    ) for c in t.get("cells", [])]
+                cells=[
+                    Cell(
+                        c["value"],
+                        c.get("question", ""),
+                        c.get("answer", ""),
+                        cat_in_bag=c.get("cat_in_bag", False),
+                        modifier=c.get("modifier"),
+                        image=c.get("image"),
+                    )
+                    for c in t.get("cells", [])
+                ],
             )
             for t in data.get("themes", [])
         ]
 
+        # --- images_dir ---
+        imgs = data.get("images_dir")
+        if imgs:
+            p = Path(imgs)
+            if not p.is_absolute():
+                p = (self.path.parent / p).resolve()
+            self.images_dir = p
+        else:
+            self.images_dir = None
+
     def save(self) -> None:
-        payload = {
+        payload: Dict[str, Any] = {
             "themes": [
                 {"name": t.name, "cells": [asdict(c) for c in t.cells]}
                 for t in self.themes
             ]
         }
+        if self.images_dir is not None:
+            try:
+                rel = self.images_dir.resolve().relative_to(
+                    self.path.parent.resolve()
+                )
+                payload["images_dir"] = str(rel).replace("\\", "/")
+            except ValueError:
+                # images_dir вне папки банка — сохраняем абсолютным
+                payload["images_dir"] = str(self.images_dir)
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
@@ -167,7 +226,8 @@ class QuestionBank:
                   new_value: Optional[int] = None,
                   new_question: Optional[str] = None,
                   new_answer: Optional[str] = None,
-                  new_cat_in_bag: Optional[bool] = None) -> Cell:
+                  new_cat_in_bag: Optional[bool] = None,
+                  new_image: Optional[str] = None) -> Cell:
         """`None` = не трогать поле. Пустая строка — очистить текст."""
         cell = self.get_cell(theme_name, value)
         theme = self.get_theme(theme_name)
@@ -185,6 +245,8 @@ class QuestionBank:
             cell.answer = new_answer
         if new_cat_in_bag is not None:
             cell.cat_in_bag = new_cat_in_bag
+        if new_image is not None:
+            cell.image = new_image or None
 
         theme.cells.sort(key=lambda c: c.value)
         return cell
@@ -213,24 +275,39 @@ class QuestionBank:
 
 from state import Theme as StateTheme, Cell as StateCell
 
-def to_state_themes(bank_themes) -> list[StateTheme]:
-    """BankTheme → state.Theme. Возвращает НОВЫЕ объекты с used=False,
-    так что мутации в игре не портят банк."""
+def to_state_themes(bank_themes, images_dir=None):
+    """BankTheme → state.Theme.
+
+    images_dir — папка с картинками (Path | str | None). Если путь
+    в cell.image относительный, он склеивается с images_dir.
+    Абсолютные пути и пути без images_dir остаются как есть.
+    """
     from state import Theme as StateTheme, Cell as StateCell
+
+    base = Path(images_dir) if images_dir is not None else None
+
+    def _resolve_image(img: Optional[str]) -> Optional[str]:
+        if not img:
+            return None
+        p = Path(img)
+        if p.is_absolute():
+            return str(p)
+        if base is not None:
+            return str(base / p)
+        return img
 
     return [
         StateTheme(
             name=t.name,
-            cells=[
-                StateCell(
-                    theme=t.name, 
-                    value=c.value,
-                    question=c.question, 
-                    answer=c.answer,
-                    cat_in_bag=getattr(c, "cat_in_bag", False),
-                    modifier=getattr(c, "modifier", None),
-                )
-                for c in t.cells],
+            cells=[StateCell(
+                theme=t.name,
+                value=c.value,
+                question=c.question,
+                answer=c.answer,
+                cat_in_bag=getattr(c, "cat_in_bag", False),
+                modifier=getattr(c, "modifier", None),
+                image=_resolve_image(getattr(c, "image", None)),
+            ) for c in t.cells],
         )
         for t in bank_themes
     ]

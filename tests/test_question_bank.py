@@ -485,6 +485,61 @@ class TestDefaultPath:
 
 
 # ==================================================================
+#  Картинки
+# ==================================================================
+
+class TestImages:
+
+    def test_load_reads_images_dir(self, tmp_path):
+        bank_file = tmp_path / "bank.json"
+        bank_file.write_text(json.dumps({
+            "images_dir": "imgs",
+            "themes": [{
+                "name": "Т",
+                "cells": [{"value": 100, "question": "Q", "answer": "A",
+                           "image": "pic.png"}]
+            }]
+        }, ensure_ascii=False), encoding="utf-8")
+
+        b = QuestionBank(bank_file)
+        assert b.images_dir == (tmp_path / "imgs").resolve()
+        assert b.themes[0].cells[0].image == "pic.png"
+
+    def test_save_roundtrip_images_dir(self, tmp_path):
+        bank_file = tmp_path / "bank.json"
+        b = QuestionBank(bank_file)
+        b.images_dir = (tmp_path / "imgs").resolve()
+        b.add_theme("Т", [100])
+        b.edit_cell("Т", 100, new_image="pic.png")
+        b.save()
+
+        raw = json.loads(bank_file.read_text(encoding="utf-8"))
+        assert raw["images_dir"] == "imgs"
+        assert raw["themes"][0]["cells"][0]["image"] == "pic.png"
+
+    def test_to_state_themes_prefixes_relative_image(self):
+        from question_bank import to_state_themes
+        from question_bank import Theme, Cell
+
+        themes = [Theme("Т", [Cell(100, "Q", "A", image="pic.png")])]
+        result = to_state_themes(themes, images_dir="/some/dir/imgs")
+        assert result[0].cells[0].image == "/some/dir/imgs/pic.png"
+
+    def test_to_state_themes_keeps_absolute(self):
+        from question_bank import to_state_themes
+        from question_bank import Theme, Cell
+
+        themes = [Theme("Т", [Cell(100, "Q", "A", image="/abs/pic.png")])]
+        result = to_state_themes(themes, images_dir="/some/dir/imgs")
+        assert result[0].cells[0].image == "/abs/pic.png"
+
+    def test_edit_cell_clear_image(self, populated):
+        populated.edit_cell("Космос", 100, new_image="pic.png")
+        assert populated.get_cell("Космос", 100).image == "pic.png"
+        populated.edit_cell("Космос", 100, new_image="")
+        assert populated.get_cell("Космос", 100).image is None
+
+# ==================================================================
 #  Прочее
 # ==================================================================
 
@@ -513,3 +568,5 @@ class TestMisc:
         t2 = Theme("B")
         t1.cells.append(Cell(100, "q", "a"))
         assert t2.cells == []    # не общий список
+
+

@@ -99,6 +99,7 @@ class Cell:
     used: bool = False
     cat_in_bag: bool = False
     modifier: Optional[dict] = None
+    image: Optional[str] = None
 
 
 @dataclass

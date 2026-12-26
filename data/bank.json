@@ -7,31 +7,46 @@
           "value": 100,
           "question": "Ближайшая к Земле звезда",
           "answer": "Солнце",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 200,
           "question": "Первая собака, побывавшая в космосе",
           "answer": "Лайка",
-          "cat_in_bag": true
+          "cat_in_bag": true,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 300,
           "question": "Первый человек в космосе",
           "answer": "Юрий Гагарин",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 400,
-          "question": "Самая большая планета Солнечной системы",
-          "answer": "Юпитер",
-          "cat_in_bag": false
+          "question": "Плюс на минус",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "plus_to_minus"
+          },
+          "image": null
         },
         {
           "value": 500,
-          "question": "Как называется наша галактика?",
-          "answer": "Млечный Путь",
-          "cat_in_bag": false
+          "question": "Плюс 1000 баллов",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "plus_points",
+            "amount": 1000
+          },
+          "image": null
         }
       ]
     },
@@ -42,31 +57,47 @@
           "value": 100,
           "question": "Я загадал число от 1 до 10 — угадай!",
           "answer": "1.1",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 200,
           "question": "Я загадал число от 1 до 20 — угадай!",
           "answer": "2",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 300,
           "question": "Я загадал число от 1 до 50 — угадай!",
           "answer": "3",
-          "cat_in_bag": true
+          "cat_in_bag": true,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 400,
-          "question": "Я загадал число от 1 до 100 — угадай!",
-          "answer": "4",
-          "cat_in_bag": false
+          "question": "Минус 777 баллов",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "minus_points",
+            "amount": 777
+          },
+          "image": null
         },
         {
           "value": 500,
-          "question": "Я загадал число от 1 до 1000 — угадай!",
-          "answer": "10",
-          "cat_in_bag": false
+          "question": "Забери 321 балл у другого игрока",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "steal_points",
+            "amount": 321
+          },
+          "image": null
         }
       ]
     },
@@ -77,33 +108,94 @@
           "value": 100,
           "question": "Назови первую букву алфавита",
           "answer": "А",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 200,
           "question": "Назови вторую букву алфавита",
           "answer": "Б",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 300,
           "question": "Назови третью букву алфавита",
           "answer": "В",
-          "cat_in_bag": false
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": null
         },
         {
           "value": 400,
-          "question": "Назови тридцатую букву алфавита",
-          "answer": "Ъ",
-          "cat_in_bag": true
+          "question": "Отдай 200 баллов другому игроку",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "give_points",
+            "amount": 200
+          },
+          "image": null
         },
         {
           "value": 500,
-          "question": "Назови шестнадцатую букву алфавита",
-          "answer": "О",
-          "cat_in_bag": false
+          "question": "Можно отвечать на вопросы следующие приблизительно",
+          "answer": "",
+          "cat_in_bag": false,
+          "modifier": {
+            "type": "manual"
+          },
+          "image": null
+        }
+      ]
+    },
+    {
+      "name": "Фигуры",
+      "cells": [
+        {
+          "value": 100,
+          "question": "Назовите фигуру",
+          "answer": "Треугольник",
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": "figures/triangle.jpg"
+        },
+        {
+          "value": 200,
+          "question": "Назовите фигуру",
+          "answer": "Дельтоид",
+          "cat_in_bag": true,
+          "modifier": null,
+          "image": "figures/deltoid.jpg"
+        },
+        {
+          "value": 300,
+          "question": "Назовите фигуру",
+          "answer": "Октаэдр",
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": "figures/oktaedr.png"
+        },
+        {
+          "value": 400,
+          "question": "Назовите фигуру",
+          "answer": "Призма",
+          "cat_in_bag": false,
+          "modifier": null,
+          "image": "figures/prism.png"
+        },
+        {
+          "value": 500,
+          "question": "Назовите фигуру",
+          "answer": "Тор",
+          "cat_in_bag": true,
+          "modifier": null,
+          "image": "figures/Torus.png"
         }
       ]
     }
-  ]
+  ],
+  "images_dir": "imgs"
 }

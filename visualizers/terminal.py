@@ -180,6 +180,8 @@ class TerminalVisualizer(Visualizer):
         print(f"  ┌─ {cell.theme} / {cell.value}" +
             ("  [КОТ В МЕШКЕ]" if cell.cat_in_bag else ""))
         print(f"  │ Вопрос: {cell.question}")
+        if cell.image:
+            print(f"  │ Картинка: {cell.image}")
         if state.phase in (Phase.JUDGING, Phase.ANSWER_SHOW):
             print(f"  │ Ответ:  {cell.answer}")
         if state.phase == Phase.JUDGING:

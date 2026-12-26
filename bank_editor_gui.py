@@ -198,6 +198,7 @@ class BankEditorGUI:
         tk.Button(bar, text="X Удалить", command=self._delete_selected).pack(side="left")
         tk.Button(bar, text="Сохранить", command=self._save).pack(side="left", padx=4)
         tk.Button(bar, text="Обновить", command=self._reload).pack(side="left")
+        tk.Button(bar, text="Папка с картинками…", command=self._choose_images_dir).pack(side="left", padx=4)
 
         self.count_label = tk.Label(bar, text="")
         self.count_label.pack(side="right")
@@ -266,32 +267,84 @@ class BankEditorGUI:
         self.answer_text.grid(row=2, column=1, columnspan=2, sticky="we",
                             padx=6, pady=6)
 
-        # row 3: модификатор (тип)
+        # row 3: КАРТИНКА
+        ttk.Label(self.cell_frame, text="Картинка:").grid(
+            row=3, column=0, sticky="w", padx=6, pady=6)
+        self.image_var = tk.StringVar()
+        ttk.Entry(self.cell_frame, textvariable=self.image_var,
+                width=45).grid(row=3, column=1, sticky="we", padx=6, pady=6)
+        ttk.Button(self.cell_frame, text="Обзор…",
+                command=self._choose_image).grid(row=3, column=2, padx=6)
+
+        # row 4: модификатор
         ttk.Label(self.cell_frame, text="Модификатор:").grid(
-            row=3, column=0, sticky="w", padx=6, pady=(10, 6))
+            row=4, column=0, sticky="w", padx=6, pady=(10, 6))
         self.modifier_var = tk.StringVar(value="(нет)")
         self.modifier_combo = ttk.Combobox(
             self.cell_frame, textvariable=self.modifier_var,
             values=["(нет)"] + [cls.label for cls in REGISTRY.values()],
             state="readonly", width=40,
         )
-        self.modifier_combo.grid(row=3, column=1, columnspan=2, sticky="w",
+        self.modifier_combo.grid(row=4, column=1, columnspan=2, sticky="w",
                                 padx=6, pady=(10, 6))
         self.modifier_combo.bind("<<ComboboxSelected>>", self._on_modifier_change)
 
-        # row 4: N (показывается только для типов с amount)
+        # row 5: N (скрыто, если не нужно)
         self.modifier_amount_label = ttk.Label(self.cell_frame, text="N:")
         self.modifier_amount_var = tk.StringVar(value="100")
         self.modifier_amount_entry = ttk.Entry(
             self.cell_frame, textvariable=self.modifier_amount_var, width=10)
 
-        # row 5: кнопка
+        # row 6: кнопка
         ttk.Button(self.cell_frame, text="Применить изменения",
                 command=self._apply_cell_changes).grid(
-                    row=5, column=1, columnspan=2, sticky="e",
+                    row=6, column=1, columnspan=2, sticky="e",
                     padx=6, pady=8)
 
         self.cell_frame.columnconfigure(1, weight=1)
+
+    def _choose_images_dir(self) -> None:
+        path = filedialog.askdirectory(
+            parent=self.root,
+            title="Папка с картинками",
+        )
+        if not path:
+            return
+        self.bank.images_dir = Path(path)
+        self._autosave()
+        self.status_var.set(f"Папка с картинками: {path}")
+
+    def _choose_image(self) -> None:
+        """Открыть диалог выбора файла и положить путь в поле «Картинка»."""
+        initial_dir = None
+        if getattr(self.bank, "images_dir", None) is not None:
+            initial_dir = str(self.bank.images_dir)
+
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Выберите картинку",
+            initialdir=initial_dir,
+            filetypes=[
+                ("Изображения", "*.png *.jpg *.jpeg *.gif *.bmp"),
+                ("Все файлы", "*.*"),
+            ],
+        )
+        if not path:
+            return
+
+        # Если у банка задана images_dir — сохраняем ОТНОСИТЕЛЬНО неё
+        images_dir = getattr(self.bank, "images_dir", None)
+        if images_dir is not None:
+            try:
+                rel = Path(path).resolve().relative_to(
+                    Path(images_dir).resolve()
+                )
+                self.image_var.set(str(rel).replace("\\", "/"))
+                return
+            except ValueError:
+                pass
+
+        self.image_var.set(path)
 
     def _on_modifier_change(self, _event=None):
         """Реагирует на смену типа модификатора.
@@ -344,6 +397,8 @@ class BankEditorGUI:
                 prefix = ""
                 if getattr(c, "modifier", None) is not None:
                     prefix = "M "
+                elif getattr(c, "image", None):
+                    prefix = "I "
                 elif getattr(c, "cat_in_bag", False):
                     prefix = "★ "
                 text = f"{prefix}{c.value}  —  {short or '(без текста)'}"
@@ -411,6 +466,8 @@ class BankEditorGUI:
         else:
             self.modifier_var.set("(нет)")
             self.modifier_amount_var.set("100")
+
+        self.image_var.set(getattr(cell, "image", None) or "")
 
         self.question_text.delete("1.0", "end")
         self.question_text.insert("1.0", cell.question)
@@ -519,6 +576,7 @@ class BankEditorGUI:
         q = self.question_text.get("1.0", "end").rstrip("\n")
         a = self.answer_text.get("1.0", "end").rstrip("\n")
         cat_in_bag = bool(self.cat_var.get())
+        image = self.image_var.get().strip()
 
         # собрать modifier dict
         label = self.modifier_var.get()
@@ -541,6 +599,7 @@ class BankEditorGUI:
                 new_value=new_value if new_value != old_value else None,
                 new_question=q, new_answer=a,
                 new_cat_in_bag=cat_in_bag,
+                new_image=image,
             )
             self.bank.set_cell_modifier(theme_name, cell.value, modifier)
         except BankError as e:
