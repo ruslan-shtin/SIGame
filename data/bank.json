@@ -6,7 +6,8 @@
         {
           "value": 100,
           "question": "Ближайшая к Земле звезда",
-          "answer": "Солнце"
+          "answer": "Солнце",
+          "cat_in_bag": false
         },
         {
           "value": 200,
@@ -17,17 +18,20 @@
         {
           "value": 300,
           "question": "Первый человек в космосе",
-          "answer": "Юрий Гагарин"
+          "answer": "Юрий Гагарин",
+          "cat_in_bag": false
         },
         {
           "value": 400,
           "question": "Самая большая планета Солнечной системы",
-          "answer": "Юпитер"
+          "answer": "Юпитер",
+          "cat_in_bag": false
         },
         {
           "value": 500,
           "question": "Как называется наша галактика?",
-          "answer": "Млечный Путь"
+          "answer": "Млечный Путь",
+          "cat_in_bag": false
         }
       ]
     },
@@ -37,27 +41,67 @@
         {
           "value": 100,
           "question": "Я загадал число от 1 до 10 — угадай!",
-          "answer": "1.1"
+          "answer": "1.1",
+          "cat_in_bag": false
         },
         {
           "value": 200,
           "question": "Я загадал число от 1 до 20 — угадай!",
-          "answer": "2"
+          "answer": "2",
+          "cat_in_bag": false
         },
         {
           "value": 300,
           "question": "Я загадал число от 1 до 50 — угадай!",
-          "answer": "3"
+          "answer": "3",
+          "cat_in_bag": true
         },
         {
           "value": 400,
           "question": "Я загадал число от 1 до 100 — угадай!",
-          "answer": "4"
+          "answer": "4",
+          "cat_in_bag": false
         },
         {
           "value": 500,
           "question": "Я загадал число от 1 до 1000 — угадай!",
-          "answer": "10"
+          "answer": "10",
+          "cat_in_bag": false
+        }
+      ]
+    },
+    {
+      "name": "Алфавит",
+      "cells": [
+        {
+          "value": 100,
+          "question": "Назови первую букву алфавита",
+          "answer": "А",
+          "cat_in_bag": false
+        },
+        {
+          "value": 200,
+          "question": "Назови вторую букву алфавита",
+          "answer": "Б",
+          "cat_in_bag": false
+        },
+        {
+          "value": 300,
+          "question": "Назови третью букву алфавита",
+          "answer": "В",
+          "cat_in_bag": false
+        },
+        {
+          "value": 400,
+          "question": "Назови тридцатую букву алфавита",
+          "answer": "Ъ",
+          "cat_in_bag": true
+        },
+        {
+          "value": 500,
+          "question": "Назови шестнадцатую букву алфавита",
+          "answer": "О",
+          "cat_in_bag": false
         }
       ]
     }

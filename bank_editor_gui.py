@@ -4,35 +4,37 @@ from __future__ import annotations
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, simpledialog, ttk
+from typing import Optional
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from question_bank import BankError, QuestionBank, Theme
 
 
-# ==================================================================
-#  Диалоги
-# ==================================================================
+# ======================================================================
+#  Диалог «Новый вопрос»
+# ======================================================================
 
 class _QuestionDialog(simpledialog.Dialog):
-    """Ввод нового вопроса: тема + стоимость + текст + ответ."""
+    """Ввод нового вопроса: тема + стоимость + кот в мешке + текст + ответ."""
 
-    def __init__(self, parent, themes: list[Theme], default_theme: str | None):
+    def __init__(self, parent, themes: list, default_theme: Optional[str]):
         self.themes = themes
         self.default_theme = default_theme
-        self.result: tuple[str, int, str, str] | None = None
+        self.result: Optional[tuple] = None
         super().__init__(parent, "Новый вопрос")
 
     def body(self, master):
         ttk.Label(master, text="Тема:").grid(row=0, column=0, sticky="w", pady=2)
         self.theme_var = tk.StringVar()
-        cb = ttk.Combobox(master, textvariable=self.theme_var,
-                          values=[t.name for t in self.themes],
-                          state="readonly", width=30)
+        cb = ttk.Combobox(
+            master, textvariable=self.theme_var,
+            values=[t.name for t in self.themes],
+            state="readonly", width=30,
+        )
         cb.grid(row=0, column=1, columnspan=2, sticky="w", pady=2)
-        if self.default_theme and self.default_theme in \
-                [t.name for t in self.themes]:
+        if self.default_theme and self.default_theme in [t.name for t in self.themes]:
             self.theme_var.set(self.default_theme)
-        else:
+        elif self.themes:
             cb.current(0)
 
         ttk.Label(master, text="Стоимость:").grid(row=1, column=0, sticky="w", pady=2)
@@ -40,15 +42,22 @@ class _QuestionDialog(simpledialog.Dialog):
         self.value_entry = ttk.Entry(master, textvariable=self.value_var, width=10)
         self.value_entry.grid(row=1, column=1, sticky="w", pady=2)
 
+        self.cat_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(master, text="Кот в мешке",
+                        variable=self.cat_var).grid(row=1, column=2,
+                                                     sticky="w", padx=10)
+
         ttk.Label(master, text="Вопрос:").grid(row=2, column=0, sticky="nw", pady=2)
         self.question_text = tk.Text(master, height=5, width=55, wrap="word")
-        self.question_text.grid(row=2, column=1, columnspan=2, sticky="we", pady=2)
+        self.question_text.grid(row=2, column=1, columnspan=2,
+                                sticky="we", pady=2)
 
         ttk.Label(master, text="Ответ:").grid(row=3, column=0, sticky="nw", pady=2)
         self.answer_text = tk.Text(master, height=3, width=55, wrap="word")
-        self.answer_text.grid(row=3, column=1, columnspan=2, sticky="we", pady=2)
+        self.answer_text.grid(row=3, column=1, columnspan=2,
+                              sticky="we", pady=2)
 
-        return self.value_entry  # фокус
+        return self.value_entry   # ← виджет, а не StringVar
 
     def validate(self):
         if not self.theme_var.get():
@@ -67,12 +76,90 @@ class _QuestionDialog(simpledialog.Dialog):
             int(self.value_var.get()),
             self.question_text.get("1.0", "end").rstrip("\n"),
             self.answer_text.get("1.0", "end").rstrip("\n"),
+            bool(self.cat_var.get()),
         )
 
 
-# ==================================================================
-#  Основное окно
-# ==================================================================
+# ======================================================================
+#  Стартовый диалог «выбрать / создать файл базы»
+# ======================================================================
+
+def _ask_file_path() -> Optional[Path]:
+    """Отдельное Tk-окно для выбора или создания файла банка.
+
+    Возвращает Path к выбранному/созданному файлу или None при отмене.
+
+    Используется собственный tk.Tk() (не Toplevel над скрытым root) —
+    такой диалог гарантированно показывается на любом оконном
+    менеджере, включая X11 без композитора и Wayland.
+    """
+    root = tk.Tk()
+    root.title("Редактор базы вопросов")
+    root.geometry("460x300")
+    root.resizable(False, False)
+
+    result: list = [None]
+
+    tk.Label(root, text="Редактор базы вопросов",
+             font=("Arial", 16, "bold")).pack(pady=(25, 8))
+    tk.Label(root, text="Выберите действие:",
+             font=("Arial", 11), fg="#7f8c8d").pack()
+
+    btn_frame = tk.Frame(root)
+    btn_frame.pack(pady=25)
+
+    def do_open() -> None:
+        path = filedialog.askopenfilename(
+            parent=root,
+            title="Открыть базу вопросов",
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            result[0] = Path(path)
+            root.quit()
+
+    def do_create() -> None:
+        path = filedialog.asksaveasfilename(
+            parent=root,
+            title="Создать новую базу вопросов",
+            defaultextension=".json",
+            initialfile="bank.json",
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('{"themes": []}', encoding="utf-8")
+            result[0] = target
+            root.quit()
+
+    def do_cancel() -> None:
+        root.quit()
+
+    tk.Button(btn_frame, text="Открыть существующую",
+              font=("Arial", 12), width=24, height=2,
+              command=do_open).pack(pady=5)
+    tk.Button(btn_frame, text="Создать новую",
+              font=("Arial", 12), width=24, height=2,
+              command=do_create).pack(pady=5)
+    tk.Button(btn_frame, text="Выход",
+              font=("Arial", 12), width=24, height=2,
+              command=do_cancel).pack(pady=5)
+
+    root.protocol("WM_DELETE_WINDOW", do_cancel)
+    root.mainloop()
+
+    try:
+        root.destroy()
+    except tk.TclError:
+        pass
+
+    return result[0]
+
+
+# ======================================================================
+#  Основное окно редактора
+# ======================================================================
 
 class BankEditorGUI:
     """Мастер-деталь: дерево тем/вопросов слева, форма редактирования справа.
@@ -84,8 +171,8 @@ class BankEditorGUI:
     def __init__(self, root: tk.Tk, bank: QuestionBank):
         self.root = root
         self.bank = bank
-        self._meta: dict[str, tuple] = {}
-        self._current_cell: tuple[str, int] | None = None
+        self._meta: dict = {}
+        self._current_cell: Optional[tuple] = None
 
         root.title(f"Редактор базы — {bank.path}")
         root.geometry("1100x700")
@@ -104,11 +191,11 @@ class BankEditorGUI:
         bar = tk.Frame(self.root)
         bar.pack(fill="x", padx=6, pady=4)
 
-        tk.Button(bar, text="＋ Тема",   command=self._add_theme).pack(side="left")
-        tk.Button(bar, text="＋ Вопрос", command=self._add_question).pack(side="left", padx=4)
-        tk.Button(bar, text="✕ Удалить", command=self._delete_selected).pack(side="left")
-        tk.Button(bar, text="💾 Сохранить", command=self._save).pack(side="left", padx=4)
-        tk.Button(bar, text="⟳ Обновить", command=self._reload).pack(side="left")
+        tk.Button(bar, text="+ Тема",   command=self._add_theme).pack(side="left")
+        tk.Button(bar, text="+ Вопрос", command=self._add_question).pack(side="left", padx=4)
+        tk.Button(bar, text="X Удалить", command=self._delete_selected).pack(side="left")
+        tk.Button(bar, text="Сохранить", command=self._save).pack(side="left", padx=4)
+        tk.Button(bar, text="Обновить", command=self._reload).pack(side="left")
 
         self.count_label = tk.Label(bar, text="")
         self.count_label.pack(side="right")
@@ -157,6 +244,11 @@ class BankEditorGUI:
         ttk.Entry(self.cell_frame, textvariable=self.value_var,
                   width=10).grid(row=0, column=1, sticky="w", padx=6, pady=6)
 
+        self.cat_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.cell_frame, text="Кот в мешке",
+                        variable=self.cat_var).grid(
+            row=0, column=2, sticky="w", padx=6, pady=6)
+
         ttk.Label(self.cell_frame, text="Вопрос:").grid(
             row=1, column=0, sticky="nw", padx=6, pady=6)
         self.question_text = tk.Text(self.cell_frame, height=5, width=60, wrap="word")
@@ -183,13 +275,8 @@ class BankEditorGUI:
 
     # ---------- Дерево ----------
 
-    def _refresh_tree(self, prefer: tuple | None = None):
-        """Перестроить дерево, по возможности сохранив выделение.
-
-        `prefer` — желаемый ключ выделения:
-            ("theme", name) или ("cell", theme_name, value).
-        Если None — берётся текущее выделение.
-        """
+    def _refresh_tree(self, prefer=None):
+        """Перестроить дерево, по возможности сохранив выделение."""
         if prefer is None:
             sel = self.tree.selection()
             if sel:
@@ -203,7 +290,8 @@ class BankEditorGUI:
             self._meta[tid] = ("theme", t.name)
             for c in t.cells:
                 short = (c.question[:50] + "…") if len(c.question) > 50 else c.question
-                text = f"{c.value}  —  {short or '(без текста)'}"
+                star = "★ " if getattr(c, "cat_in_bag", False) else ""
+                text = f"{star}{c.value}  —  {short or '(без текста)'}"
                 cid = self.tree.insert(tid, "end", text=text)
                 self._meta[cid] = ("cell", t.name, c.value)
 
@@ -253,6 +341,7 @@ class BankEditorGUI:
             return
         self._current_cell = (theme_name, value)
         self.value_var.set(str(cell.value))
+        self.cat_var.set(bool(getattr(cell, "cat_in_bag", False)))
         self.question_text.delete("1.0", "end")
         self.question_text.insert("1.0", cell.question)
         self.answer_text.delete("1.0", "end")
@@ -302,18 +391,23 @@ class BankEditorGUI:
         if sel:
             meta = self._meta.get(sel[0])
             if meta:
-                default_theme = meta[1]      # работает и для темы, и для ячейки
+                default_theme = meta[1]
 
         dlg = _QuestionDialog(self.root, self.bank.themes, default_theme)
         if not dlg.result:
             return
-        theme_name, value, question, answer = dlg.result
+        theme_name, value, question, answer, cat_in_bag = dlg.result
 
         try:
             self.bank.add_cell(theme_name, value, question, answer)
         except BankError as e:
             messagebox.showerror("Ошибка", str(e))
             return
+
+        cell = self.bank.get_cell(theme_name, value)
+        if hasattr(cell, "cat_in_bag"):
+            cell.cat_in_bag = cat_in_bag
+
         self._autosave()
         self._refresh_tree(prefer=("cell", theme_name, value))
         self.status_var.set(f"Вопрос «{theme_name} / {value}» добавлен")
@@ -352,6 +446,7 @@ class BankEditorGUI:
 
         q = self.question_text.get("1.0", "end").rstrip("\n")
         a = self.answer_text.get("1.0", "end").rstrip("\n")
+        cat = bool(self.cat_var.get())
 
         try:
             cell = self.bank.edit_cell(
@@ -362,6 +457,9 @@ class BankEditorGUI:
         except BankError as e:
             messagebox.showerror("Ошибка", str(e))
             return
+
+        if hasattr(cell, "cat_in_bag"):
+            cell.cat_in_bag = cat
 
         self._current_cell = (theme_name, cell.value)
         self._autosave()
@@ -430,21 +528,35 @@ class BankEditorGUI:
             messagebox.showerror("Ошибка сохранения", str(e))
 
 
-# ==================================================================
+# ======================================================================
 #  Точка входа
-# ==================================================================
+# ======================================================================
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Optional[list] = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
-    path = Path(argv[0]) if argv else Path("data/bank.json")
+
+    forced_path: Optional[Path] = Path(argv[0]) if argv else None
+
+    bank: Optional[QuestionBank] = None
+    while bank is None:
+        if forced_path is not None:
+            bank_path = forced_path
+            forced_path = None
+        else:
+            bank_path = _ask_file_path()
+            if bank_path is None:
+                return 0
+
+        try:
+            bank = QuestionBank(bank_path)
+        except Exception as e:
+            messagebox.showerror(
+                "Ошибка загрузки",
+                f"Не удалось загрузить базу {bank_path}:\n{e}\n\n"
+                f"Выберите другой файл.",
+            )
 
     root = tk.Tk()
-    try:
-        bank = QuestionBank(path)
-    except Exception as e:
-        messagebox.showerror("Ошибка", f"Не удалось загрузить базу:\n{e}")
-        return 1
-
     BankEditorGUI(root, bank)
     root.mainloop()
     return 0
