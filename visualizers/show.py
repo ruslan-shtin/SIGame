@@ -46,8 +46,15 @@ class ParticipantsWindow:
         self.win.title("Своя игра — экран участников")
         self.win.geometry("1100x800")
         self.win.configure(bg=self.BG)
+
+        # --- Шапка с игроками и счетами (всегда сверху) ---
+        self.header = tk.Frame(self.win, bg=self.BG)
+        self.header.pack(fill="x", padx=30, pady=(15, 0))
+
+        # --- Основная зона (меняется по фазам) ---
         self.content = tk.Frame(self.win, bg=self.BG)
         self.content.pack(fill="both", expand=True, padx=30, pady=30)
+
         self._photo_refs: list = []
 
     def render(self, state: GameState) -> None:
@@ -57,6 +64,8 @@ class ParticipantsWindow:
         for w in self.content.winfo_children():
             w.destroy()
         self._photo_refs.clear()
+
+        self._render_header(state)
 
         phase = state.phase
         if phase == Phase.SETUP:
@@ -112,6 +121,29 @@ class ParticipantsWindow:
 
     def _render_setup(self, state: GameState) -> None:
         self._big_center("Своя игра")
+
+    def _render_header(self, state: GameState) -> None:
+        """Перестроить шапку со счетами игроков.
+
+        Показывается на всех фазах, где есть игроки. Строка с именем
+        и счётом — в порядке добавления игроков (`state.players` сохраняет
+        порядок вставки). Отрицательные очки подсвечиваются красным.
+        """
+        for w in self.header.winfo_children():
+            w.destroy()
+
+        if not state.players:
+            return
+
+        for p in state.players.values():
+            color = self.FG_ERROR if p.score < 0 else self.FG
+            tk.Label(
+                self.header,
+                text=f"{p.name}: {p.score}",
+                font=("Arial", 16, "bold"),
+                fg=color, bg=self.BG_ACCENT,
+                padx=15, pady=8,
+            ).pack(side="left", padx=5)
 
     def _render_board(self, state: GameState) -> None:
         tk.Label(self.content, text="Своя игра",
