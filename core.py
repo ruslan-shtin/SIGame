@@ -21,9 +21,11 @@ class CoreError(Exception):
 
 
 class GameCore:
-    def __init__(self, load_bank, default_bank_path: Optional[str] = None):
+    def __init__(self, load_bank, default_bank_path: Optional[str] = None,
+                 reveal_answers: bool = False):
         self.state = GameState(bank_path=default_bank_path)
         self._load_bank = load_bank
+        self._reveal_answers = reveal_answers
         self._handlers = {
             AddPlayer:           self._add_player,
             StartGame:           self._start_game,
@@ -220,10 +222,14 @@ class GameCore:
             raise CoreError(f"Ошибка применения модификатора: {e}")
 
         self.state.info = description
-        self.state.current_cell = None
-        self.state.current_responder = None
-        self.state.wrong_responders.clear()
-        self.state.phase = (Phase.END if self.state.all_cells_used()
+        if self._reveal_answers:
+            self.state.current_responder = None
+            self.state.phase = Phase.ANSWER_SHOW
+        else:
+            self.state.current_cell = None
+            self.state.current_responder = None
+            self.state.wrong_responders.clear()
+            self.state.phase = (Phase.END if self.state.all_cells_used()
                             else Phase.BOARD)
 
     # ---------------- JUDGING ----------------
@@ -245,19 +251,30 @@ class GameCore:
 
         # --- Кот в мешке: раунд заканчивается сразу после ответа ---
         if cell.cat_in_bag:
-            self.state.current_cell = None
-            self.state.current_responder = None
-            self.state.wrong_responders.clear()
-            self.state.phase = (Phase.END if self.state.all_cells_used()
+            if self._reveal_answers:
+                if cmd.correct:
+                    pass # current_cell и current_responder остаются
+                else:
+                    self.state.wrong_responders.add(responder)
+                    self.state.current_responder = None
+                self.state.phase = Phase.ANSWER_SHOW
+            else:
+                self.state.current_cell = None
+                self.state.current_responder = None
+                self.state.wrong_responders.clear()
+                self.state.phase = (Phase.END if self.state.all_cells_used()
                                 else Phase.BOARD)
             return
 
         # --- Обычный вопрос ---
         if cmd.correct:
-            self.state.current_cell = None
-            self.state.current_responder = None
-            self.state.wrong_responders.clear()
-            self.state.phase = (Phase.END if self.state.all_cells_used()
+            if self._reveal_answers:
+                self.state.phase = Phase.ANSWER_SHOW
+            else:
+                self.state.current_cell = None
+                self.state.current_responder = None
+                self.state.wrong_responders.clear()
+                self.state.phase = (Phase.END if self.state.all_cells_used()
                                 else Phase.BOARD)
             return
 

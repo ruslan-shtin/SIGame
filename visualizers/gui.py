@@ -610,25 +610,38 @@ class GUIVisualizer(Visualizer):
         if cell is None:
             return
 
-        tk.Label(self.content, text=f"{cell.theme} — {cell.value}",
+        is_modifier = cell.modifier is not None
+
+        title = f"{cell.theme} — {cell.value}"
+        if is_modifier:
+            title += "   МОДИФИКАТОР"
+        tk.Label(self.content, text=title,
                 font=("Arial", 16, "bold")).pack(pady=(0, 10))
 
-        q_frame = tk.LabelFrame(self.content, text="Вопрос", padx=10, pady=10)
+        q_label = "Модификатор" if is_modifier else "Вопрос"
+        q_frame = tk.LabelFrame(self.content, text=q_label, padx=10, pady=10)
         q_frame.pack(fill="x", pady=5)
         tk.Label(q_frame, text=cell.question, font=("Arial", 16),
                 wraplength=800, justify="center").pack()
         self._render_image(q_frame, cell)
 
-        a_frame = tk.LabelFrame(self.content, text="Правильный ответ", padx=10, pady=10)
-        a_frame.pack(fill="x", pady=5)
-        tk.Label(a_frame, text=cell.answer, font=("Arial", 16, "bold"),
-                fg="#27ae60", wraplength=800, justify="center").pack()
+        if not is_modifier and cell.answer:
+            a_frame = tk.LabelFrame(self.content, text="Правильный ответ",
+                                    padx=10, pady=10)
+            a_frame.pack(fill="x", pady=5)
+            tk.Label(a_frame, text=cell.answer, font=("Arial", 16, "bold"),
+                    fg="#27ae60", wraplength=800, justify="center").pack()
 
         if state.wrong_responders:
             wrong = ", ".join(sorted(state.wrong_responders))
             tk.Label(self.content, text=f"Ошиблись: {wrong}",
-                    fg="#c0392b", font=("Arial", 12)).pack(pady=10)
-        else:
+                    fg="#c0392b", font=("Arial", 12)).pack(pady=5)
+
+        if state.current_responder:
+            tk.Label(self.content,
+                    text=f"Правильно ответил: {state.current_responder}",
+                    fg="#27ae60", font=("Arial", 12, "bold")).pack(pady=5)
+        elif not is_modifier and not state.wrong_responders:
             tk.Label(self.content, text="Никто не попытался ответить",
                     fg="#7f8c8d", font=("Arial", 12)).pack(pady=10)
 

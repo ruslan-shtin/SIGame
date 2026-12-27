@@ -77,6 +77,21 @@ def run_gui(bank_path: Path) -> None:
     vis.run()
 
 
+def run_show(bank_path: Path) -> None:
+    """Запустить игру в режиме шоу: окно ведущего + экран участников."""
+    import tkinter as tk
+    from visualizers.show import ShowVisualizer
+
+    root = tk.Tk()
+    core = GameCore(
+        load_bank,
+        default_bank_path=str(bank_path),
+        reveal_answers=True,
+    )
+    vis = ShowVisualizer(root)
+    Controller(core, vis)
+    vis.run()
+
 # ======================================================================
 #  Разбор аргументов командной строки
 # ======================================================================
@@ -99,6 +114,8 @@ def parse_args(argv: list[str]) -> tuple[str, Path]:
         low = arg.lower()
         if low == "gui":
             mode = "gui"
+        elif low == "show":
+            mode = "show"
         elif low == "cli":
             mode = "cli"
         else:
@@ -130,6 +147,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if mode == "gui":
             run_gui(bank_path)
+        elif mode == "show":
+            run_show(bank_path)
         else:
             run_terminal(bank_path)
     except KeyboardInterrupt:

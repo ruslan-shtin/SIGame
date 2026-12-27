@@ -1483,3 +1483,109 @@ class TestSaveLoad:
         core_with_players.apply(LoadGame(str(save_file)))
         assert core_with_players.state.error is not None
         assert core_with_players.state.phase == Phase.SETUP
+
+
+# ======================================================================
+#  reveal_answers=True (шоу-режим)
+# ======================================================================
+
+class TestRevealAnswers:
+    """Проверка нового поведения при reveal_answers=True."""
+
+    def _core(self, *themes):
+        return GameCore(bank_loader(*themes), reveal_answers=True)
+
+    def test_correct_answer_goes_to_answer_show(self):
+        core = self._core(("Тема", [100, 200]))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.current_cell is not None
+        assert core.state.current_responder == "Аня"
+        assert core.state.players["Аня"].score == 100
+
+        core.apply(ContinueAfterAnswer())
+        assert core.state.phase == Phase.BOARD
+        assert core.state.current_cell is None
+        assert core.state.current_responder is None
+
+    def test_cat_correct_goes_to_answer_show(self):
+        core = self._core(("Тема", [100], {100}))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.current_responder == "Аня"
+        assert core.state.players["Аня"].score == 100
+
+    def test_cat_wrong_goes_to_answer_show(self):
+        core = self._core(("Тема", [100], {100}))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.wrong_responders == {"Аня"}
+        assert core.state.current_responder is None
+        assert core.state.players["Аня"].score == -100
+
+    def test_modifier_goes_to_answer_show(self):
+        core = self._core(("Тема", [100], {100: {"type": "plus_points", "amount": 500}}))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.players["Аня"].score == 500
+        assert core.state.current_cell is not None
+        assert core.state.current_responder is None
+
+    def test_modifier_with_target_goes_to_answer_show(self):
+        core = self._core(
+            ("Тема", [100], {100: {"type": "steal_points", "amount": 321}})
+        )
+        core.apply(AddPlayer("Аня"))
+        core.apply(AddPlayer("Боря"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        assert core.state.phase == Phase.MODIFIER_TARGET
+        core.apply(SelectModifierTarget("Боря"))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.players["Аня"].score == 321
+        assert core.state.players["Боря"].score == -321
+
+    def test_all_wrong_still_goes_to_answer_show(self):
+        """All-wrong идёт в ANSWER_SHOW независимо от флага."""
+        core = self._core(("Тема", [100]))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(False))
+        assert core.state.phase == Phase.ANSWER_SHOW
+        assert core.state.wrong_responders == {"Аня"}
+
+    def test_skip_still_goes_to_answer_show(self):
+        core = self._core(("Тема", [100]))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SkipQuestion())
+        assert core.state.phase == Phase.ANSWER_SHOW
+
+    def test_default_reveal_false_keeps_old_flow(self):
+        """Без флага поведение как раньше (совместимость gui/cli)."""
+        core = GameCore(bank_loader(("Тема", [100, 200])))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.BOARD   # без ANSWER_SHOW
