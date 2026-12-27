@@ -63,3 +63,14 @@ class FinishGame:
     когда посчитает нужным. Победитель определяется по итоговому счёту.
     """
     pass
+
+@dataclass(frozen=True)
+class SaveGame:
+    """Сохранить игру в файл (только в фазе BOARD)."""
+    path: str
+
+
+@dataclass(frozen=True)
+class LoadGame:
+    """Загрузить игру из файла (только в фазе SETUP)."""
+    path: str

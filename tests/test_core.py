@@ -22,16 +22,10 @@ from typing import Callable, List, Optional
 import pytest
 
 from commands import (
-    AddPlayer,
-    AdjustScore,
-    ContinueAfterAnswer,
-    FinishGame,
-    Judge,
-    SelectCell,
-    SelectModifierTarget,
-    SelectResponder,
-    SkipQuestion,
-    StartGame,
+    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame,
+    Judge, LoadGame, SaveGame,
+    SelectCell, SelectModifierTarget, SelectResponder,
+    SkipQuestion, StartGame,
 )
 from core import CoreError, GameCore
 from state import Cell, Phase, Theme
@@ -1340,3 +1334,152 @@ class TestFinishGame:
             core_in_board.apply(cmd)
             assert core_in_board.state.error is not None
             assert core_in_board.state.phase == Phase.END
+
+
+# ======================================================================
+#  Сохранение и загрузка игры
+# ======================================================================
+
+class TestSaveLoad:
+
+    def test_save_in_board_creates_file(self, core_in_board, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_in_board.apply(SaveGame(str(save_file)))
+        assert save_file.exists()
+        assert core_in_board.state.phase == Phase.BOARD
+        assert core_in_board.state.info is not None
+        assert "сохранена" in core_in_board.state.info.lower()
+
+    def test_save_not_allowed_in_setup(self, core_with_players, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_with_players.apply(SaveGame(str(save_file)))
+        assert core_with_players.state.error is not None
+        assert not save_file.exists()
+        assert core_with_players.state.phase == Phase.SETUP
+
+    def test_save_not_allowed_in_question(self, core_in_question, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_in_question.apply(SaveGame(str(save_file)))
+        assert core_in_question.state.error is not None
+        assert not save_file.exists()
+
+    def test_save_not_allowed_in_judging(self, core_in_judging, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_in_judging.apply(SaveGame(str(save_file)))
+        assert core_in_judging.state.error is not None
+        assert not save_file.exists()
+
+    def test_load_restores_state(self, core_in_board, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_in_board.apply(AdjustScore("Аня", 500))
+        core_in_board.apply(SaveGame(str(save_file)))
+
+        new_core = GameCore(bank_loader(("Пустая", [100])))
+        new_core.apply(LoadGame(str(save_file)))
+
+        assert new_core.state.phase == Phase.BOARD
+        assert new_core.state.players["Аня"].score == 500
+        assert new_core.state.players["Боря"].score == 0
+        assert len(new_core.state.themes) == 2  # Космос и Лудка
+
+    def test_load_preserves_used_cells(self, core_in_board, tmp_path):
+        core_in_board.apply(SelectCell("Космос", 100))
+        core_in_board.apply(SelectResponder("Аня"))
+        core_in_board.apply(Judge(True))
+
+        save_file = tmp_path / "save.json"
+        core_in_board.apply(SaveGame(str(save_file)))
+
+        new_core = GameCore(bank_loader(("Пустая", [100])))
+        new_core.apply(LoadGame(str(save_file)))
+
+        cosmos = next(t for t in new_core.state.themes if t.name == "Космос")
+        cell_100 = next(c for c in cosmos.cells if c.value == 100)
+        cell_200 = next(c for c in cosmos.cells if c.value == 200)
+        assert cell_100.used is True
+        assert cell_200.used is False
+
+    def test_load_preserves_modifiers_and_cat(self, tmp_path):
+        core = GameCore(bank_loader(
+            ("Тема", [100, 200], {
+                'cat_values': {200},
+                'modifiers': {100: {"type": "plus_points", "amount": 500}},
+            })
+        ))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+
+        save_file = tmp_path / "save.json"
+        core.apply(SaveGame(str(save_file)))
+
+        new_core = GameCore(bank_loader(("Пустая", [100])))
+        new_core.apply(LoadGame(str(save_file)))
+
+        theme = new_core.state.themes[0]
+        c100 = next(c for c in theme.cells if c.value == 100)
+        c200 = next(c for c in theme.cells if c.value == 200)
+        assert c100.modifier == {"type": "plus_points", "amount": 500}
+        assert c200.cat_in_bag is True
+
+    def test_load_preserves_image_paths(self, tmp_path):
+        core = GameCore(bank_loader(("Тема", [100])))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.state.themes[0].cells[0].image = "/abs/path/pic.png"
+
+        save_file = tmp_path / "save.json"
+        core.apply(SaveGame(str(save_file)))
+
+        new_core = GameCore(bank_loader(("Пустая", [100])))
+        new_core.apply(LoadGame(str(save_file)))
+        assert new_core.state.themes[0].cells[0].image == "/abs/path/pic.png"
+
+    def test_load_not_allowed_in_board(self, core_in_board, tmp_path):
+        save_file = tmp_path / "save.json"
+        core_in_board.apply(LoadGame(str(save_file)))
+        assert core_in_board.state.error is not None
+        assert core_in_board.state.phase == Phase.BOARD
+
+    def test_load_missing_file_becomes_core_error(self, core_with_players, tmp_path):
+        core_with_players.apply(LoadGame(str(tmp_path / "nonexistent.json")))
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP
+
+    def test_load_corrupt_json_becomes_core_error(self, core_with_players, tmp_path):
+        save_file = tmp_path / "bad.json"
+        save_file.write_text("{not valid json", encoding="utf-8")
+        core_with_players.apply(LoadGame(str(save_file)))
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP
+
+    def test_load_invalid_phase_rejected(self, core_with_players, tmp_path):
+        import json
+        save_file = tmp_path / "bad_phase.json"
+        save_file.write_text(json.dumps({
+            "version": 1,
+            "phase": "NONEXISTENT",
+            "players": [{"name": "Аня", "score": 0}],
+            "themes": [{"name": "Т", "cells": [
+                {"theme": "Т", "value": 100, "question": "", "answer": "",
+                 "used": False, "cat_in_bag": False, "modifier": None, "image": None}
+            ]}],
+        }), encoding="utf-8")
+        core_with_players.apply(LoadGame(str(save_file)))
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP
+
+    def test_load_setup_phase_rejected(self, core_with_players, tmp_path):
+        import json
+        save_file = tmp_path / "setup_phase.json"
+        save_file.write_text(json.dumps({
+            "version": 1,
+            "phase": "SETUP",
+            "players": [{"name": "Аня", "score": 0}],
+            "themes": [{"name": "Т", "cells": [
+                {"theme": "Т", "value": 100, "question": "", "answer": "",
+                 "used": False, "cat_in_bag": False, "modifier": None, "image": None}
+            ]}],
+        }), encoding="utf-8")
+        core_with_players.apply(LoadGame(str(save_file)))
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP

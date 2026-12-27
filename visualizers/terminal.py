@@ -13,9 +13,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from commands import (
-    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame, Judge, Quit, 
+    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame,
+    Judge, LoadGame, Quit, SaveGame,
     SelectBank, SelectCell, SelectModifierTarget, SelectResponder,
-    SkipQuestion,  StartGame,
+    SkipQuestion, StartGame,
 )
 from state import Cell, GameState, Phase
 from visualizers.base import Visualizer
@@ -148,6 +149,7 @@ class TerminalVisualizer(Visualizer):
         print()
         print("  Начислить очки вручную: 'score <игрок> <число>'")
         print("  Например: 'score Аня 500' или 'score Аня -200'")
+        print("  Сохранить игру: 'save <путь>'")
         print("  Завершить игру: 'end'")
 
     def _draw_question(self, cell: Cell, state: GameState) -> None:
@@ -208,15 +210,18 @@ class TerminalVisualizer(Visualizer):
         if state is None:
             return "> "
         return {
-            Phase.SETUP:       "Имя игрока, 'start' — начать, "
-                            "'bank <путь>' — выбрать банк, Enter — выйти: ",
-            Phase.BOARD:       "Тема и стоимость (например '1 200', 'end' — завершить): ",
-            Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
-            Phase.CAT_SELECT:  "КОТ В МЕШКЕ! Кто отвечает (номер или имя): ",
+            Phase.SETUP:           "Имя игрока, 'start' — начать, "
+                                "'bank <путь>' — выбрать банк, "
+                                "'load <путь>' — загрузить игру, Enter — выйти: ",
+            Phase.BOARD:           "Тема и стоимость ('1 200'), "
+                                "'save <путь>', 'end', 'score <игрок> <число>': ",
+            Phase.QUESTION:        "Кто отвечает / кто получит модификатор "
+                                "(номер/имя, 'skip' — пропустить вопрос): ",
+            Phase.CAT_SELECT:      "КОТ В МЕШКЕ! Кто отвечает (номер или имя): ",
             Phase.MODIFIER_TARGET: "Цель модификатора (номер или имя): ",
-            Phase.JUDGING:     "Ответ верный? (y/n): ",
-            Phase.ANSWER_SHOW: "Enter — далее: ",
-            Phase.END:         "Enter — выход: ",
+            Phase.JUDGING:         "Ответ верный? (y/n): ",
+            Phase.ANSWER_SHOW:     "Enter — далее: ",
+            Phase.END:             "Enter — выход: ",
         }.get(state.phase, "> ")
 
     # ==============================================================
@@ -260,6 +265,15 @@ class TerminalVisualizer(Visualizer):
         if low == "bank":
             self._warn("Укажите путь: 'bank <путь>'")
             return None
+        if low.startswith("load "):
+            path = line[5:].strip()
+            if not path:
+                self._warn("Укажите путь: 'load <путь>'")
+                return None
+            return LoadGame(path)
+        if low == "load":
+            self._warn("Укажите путь: 'load <путь>'")
+            return None
         return AddPlayer(line)
 
     def _parse_board(self, line: str, state: GameState):
@@ -273,6 +287,14 @@ class TerminalVisualizer(Visualizer):
                 return FinishGame()
             self._warn("Формат: 'end' (без аргументов)")
             return None
+
+        # --- Сохранение игры ---
+        if parts[0].lower() == "save":
+            if len(parts) < 2:
+                self._warn("Формат: 'save <путь>'")
+                return None
+            path = " ".join(parts[1:])
+            return SaveGame(path)
 
         # --- Команда ручного начисления очков ---
         if parts[0].lower() in ("score", "очки", "баллы"):

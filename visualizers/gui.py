@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Optional
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from pathlib import Path
 
 try:
@@ -24,8 +24,10 @@ except ImportError:
     _HAS_PIL = False
 
 from commands import (
-    AddPlayer, AdjustScore, FinishGame, Judge, SelectCell, SelectModifierTarget, SelectResponder,
-    SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
+    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame,
+    Judge, LoadGame, SaveGame,
+    SelectBank, SelectCell, SelectModifierTarget, SelectResponder,
+    SkipQuestion, StartGame,
 )
 from state import GameState, Phase
 from visualizers.base import Visualizer
@@ -206,6 +208,10 @@ class GUIVisualizer(Visualizer):
         tk.Button(bank_frame, text="Выбрать...", font=("Arial", 11),
                 command=self._choose_bank).pack(side="right")
 
+        tk.Button(bank_frame, text="Загрузить игру…",
+            font=("Arial", 11),
+            command=self._choose_load_game).pack(side="right", padx=4)
+
         # --- Ввод имени игрока ---
         frame = tk.Frame(self.content)
         frame.pack(pady=10)
@@ -300,15 +306,25 @@ class GUIVisualizer(Visualizer):
         if state.players:
             self._build_adjust_frame(state)
 
-        # --- Кнопка досрочного завершения ---
+        # --- Кнопки сохранения и завершения ---
+        btn_row = tk.Frame(self.content)
+        btn_row.pack(pady=(10, 0))
+
         tk.Button(
-            self.content, text="Завершить игру",
+            btn_row, text="Сохранить игру",
             font=("Arial", 11, "bold"),
-            bg="#c0392b", fg="white",
-            activebackground="#922b21",
+            bg="#27ae60", fg="white", activebackground="#1e8449",
+            padx=15, pady=6,
+            command=self._choose_save_game,
+        ).pack(side="left", padx=5)
+
+        tk.Button(
+            btn_row, text="Завершить игру",
+            font=("Arial", 11, "bold"),
+            bg="#c0392b", fg="white", activebackground="#922b21",
             padx=15, pady=6,
             command=self._confirm_finish,
-        ).pack(pady=(10, 0))
+        ).pack(side="left", padx=5)
 
     def _confirm_finish(self) -> None:
         """Спросить подтверждение и завершить игру досрочно."""
@@ -319,6 +335,29 @@ class GUIVisualizer(Visualizer):
             parent=self.root,
         ):
             self._execute(FinishGame())
+
+    def _choose_load_game(self) -> None:
+        """Открыть диалог выбора файла и загрузить игру."""
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Загрузить игру",
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            self._execute(LoadGame(path))
+
+
+    def _choose_save_game(self) -> None:
+        """Открыть диалог сохранения и сохранить игру."""
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Сохранить игру",
+            defaultextension=".json",
+            initialfile="save.json",
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            self._execute(SaveGame(path))
 
     def _build_adjust_frame(self, state: GameState) -> None:
         """Панель «Начислить очки вручную» в фазе BOARD."""

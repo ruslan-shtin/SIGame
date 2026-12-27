@@ -3,20 +3,16 @@ from __future__ import annotations
 
 from typing import Optional
 
+from pathlib import Path
+
 from commands import (
-    AddPlayer,
-    AdjustScore,
-    ContinueAfterAnswer,
-    FinishGame,
-    Judge,
-    SelectBank,
-    SelectCell,
-    SelectModifierTarget,
-    SelectResponder,
-    SkipQuestion,
-    StartGame,
+    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame,
+    Judge, LoadGame, SaveGame,
+    SelectBank, SelectCell, SelectModifierTarget, SelectResponder,
+    SkipQuestion, StartGame,
 )
 from modifiers import get_handler, needs_target
+from persistence import load_game, save_game
 from state import GameState, Phase, Player
 
 
@@ -40,6 +36,8 @@ class GameCore:
             SelectBank:          self._select_bank,
             AdjustScore:         self._adjust_score,
             FinishGame:          self._finish_game,
+            SaveGame:            self._save_game,
+            LoadGame:            self._load_game,
         }
 
     def apply(self, cmd) -> GameState:
@@ -92,6 +90,30 @@ class GameCore:
         if not themes:
             raise CoreError(f"Банк {cmd.path} пуст")
         self.state.bank_path = cmd.path
+
+    # ---------------- SAVE / LOAD ----------
+
+    def _save_game(self, cmd: SaveGame):
+        if self.state.phase != Phase.BOARD:
+            raise CoreError("Сохранить игру можно только в фазе выбора вопроса")
+        try:
+            save_game(self.state, Path(cmd.path))
+        except Exception as e:
+            raise CoreError(f"Не удалось сохранить игру: {e}")
+        self.state.info = f"Игра сохранена: {cmd.path}"
+
+
+    def _load_game(self, cmd: LoadGame):
+        if self.state.phase != Phase.SETUP:
+            raise CoreError("Загрузить игру можно только до её начала")
+        try:
+            loaded = load_game(Path(cmd.path))
+        except Exception as e:
+            raise CoreError(f"Не удалось загрузить игру: {e}")
+        # Полная замена состояния — пользователь получает ровно то,
+        # что было сохранено, без «примеси» текущего SETUP.
+        self.state = loaded             
+
 
     # ---------------- BOARD ----------------
 
