@@ -66,7 +66,7 @@ python3 main.py gui                  # GUI ведущего
 python3 main.py show                 # шоу-режим
 ```
 
-## Редактор бащы вопросов
+## Редактор базы вопросов
 ```bash
 python3 bank_editor.py                    # data/bank.json
 python3 bank_editor.py path/to/bank.json  # другой файл
@@ -123,6 +123,7 @@ python3 bank_editor_gui.py path/to/bank.json
 ```
 
 ## Архитектура
+```text
 SIGame/
 ├── main.py                  # точка входа игры
 ├── core.py                  # игровое ядро (GameCore, конечный автомат)
@@ -147,8 +148,10 @@ SIGame/
 │   ├── test_controller.py   # контроллер
 │   └── test_question_bank.py# модель банка + картинки
 └── README.md
+```
 
 ## Слои и зависимости
+```text
         ┌──────────────────────────────┐
         │  visualizers/                │  ← представление
         │  terminal, gui, show         │
@@ -165,7 +168,7 @@ SIGame/
         │  state, commands, modifiers, │
         │  persistence                 │
         └──────────────────────────────┘
-
+```
 
 ## Тесты
  ```bash
