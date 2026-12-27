@@ -24,7 +24,7 @@ except ImportError:
     _HAS_PIL = False
 
 from commands import (
-    AddPlayer, AdjustScore, Judge, SelectCell, SelectModifierTarget, SelectResponder,
+    AddPlayer, AdjustScore, FinishGame, Judge, SelectCell, SelectModifierTarget, SelectResponder,
     SkipQuestion, ContinueAfterAnswer, StartGame, SelectBank,
 )
 from state import GameState, Phase
@@ -299,6 +299,26 @@ class GUIVisualizer(Visualizer):
         # --- Панель ручного начисления очков ---
         if state.players:
             self._build_adjust_frame(state)
+
+        # --- Кнопка досрочного завершения ---
+        tk.Button(
+            self.content, text="Завершить игру",
+            font=("Arial", 11, "bold"),
+            bg="#c0392b", fg="white",
+            activebackground="#922b21",
+            padx=15, pady=6,
+            command=self._confirm_finish,
+        ).pack(pady=(10, 0))
+
+    def _confirm_finish(self) -> None:
+        """Спросить подтверждение и завершить игру досрочно."""
+        if messagebox.askyesno(
+            "Завершить игру?",
+            "Завершить игру досрочно?\n"
+            "Будут показаны итоговые результаты.",
+            parent=self.root,
+        ):
+            self._execute(FinishGame())
 
     def _build_adjust_frame(self, state: GameState) -> None:
         """Панель «Начислить очки вручную» в фазе BOARD."""

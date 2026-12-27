@@ -7,6 +7,7 @@ from commands import (
     AddPlayer,
     AdjustScore,
     ContinueAfterAnswer,
+    FinishGame,
     Judge,
     SelectBank,
     SelectCell,
@@ -38,6 +39,7 @@ class GameCore:
             ContinueAfterAnswer: self._continue_after_answer,
             SelectBank:          self._select_bank,
             AdjustScore:         self._adjust_score,
+            FinishGame:          self._finish_game,
         }
 
     def apply(self, cmd) -> GameState:
@@ -120,6 +122,15 @@ class GameCore:
         if cmd.delta == 0:
             raise CoreError("Изменение очков не может быть нулевым")
         self.state.players[cmd.player].score += cmd.delta
+
+    def _finish_game(self, cmd: FinishGame):
+        if self.state.phase != Phase.BOARD:
+            raise CoreError("Завершить игру можно только в фазе выбора вопроса")
+        self.state.current_cell = None
+        self.state.current_responder = None
+        self.state.wrong_responders.clear()
+        self.state.info = "Игра завершена досрочно"
+        self.state.phase = Phase.END
 
     # ---------------- QUESTION / CAT_SELECT ----------------
 

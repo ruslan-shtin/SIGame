@@ -25,6 +25,7 @@ from commands import (
     AddPlayer,
     AdjustScore,
     ContinueAfterAnswer,
+    FinishGame,
     Judge,
     SelectCell,
     SelectModifierTarget,
@@ -574,6 +575,7 @@ class TestEndPhase:
             Judge(True),
             SkipQuestion(),
             ContinueAfterAnswer(),
+            FinishGame(),
         ):
             core.apply(cmd)
             assert core.state.error is not None
@@ -1243,3 +1245,98 @@ class TestCatWithModifier:
         assert core.state.players["Аня"].score == 400     # не инвертирован
         core.apply(SelectResponder("Аня"))
         assert core.state.players["Аня"].score == -400
+
+
+# ======================================================================
+#  Досрочное завершение игры (FinishGame)
+# ======================================================================
+
+class TestFinishGame:
+
+    def test_finish_in_board_goes_to_end(self, core_in_board):
+        core_in_board.apply(FinishGame())
+        assert core_in_board.state.phase == Phase.END
+        assert core_in_board.state.current_cell is None
+        assert core_in_board.state.current_responder is None
+        assert core_in_board.state.wrong_responders == set()
+        assert core_in_board.state.info is not None
+        assert "завершен" in core_in_board.state.info.lower()
+
+    def test_finish_preserves_scores(self, core_in_board):
+        """Счёт игроков сохраняется как есть — определяет победителя."""
+        core_in_board.apply(AdjustScore("Аня", 500))
+        core_in_board.apply(AdjustScore("Боря", -200))
+        core_in_board.apply(FinishGame())
+        assert core_in_board.state.players["Аня"].score == 500
+        assert core_in_board.state.players["Боря"].score == -200
+
+    def test_finish_does_not_mark_cells_as_used(self, core_in_board):
+        """Неиспользованные ячейки остаются неиспользованными —
+        игра остановлена, а не «сыграна до конца»."""
+        core_in_board.apply(FinishGame())
+        for t in core_in_board.state.themes:
+            for c in t.cells:
+                assert c.used is False
+
+    def test_finish_after_some_questions_played(self, core_in_board):
+        """Сыграли один вопрос — потом завершили игру."""
+        core_in_board.apply(SelectCell("Космос", 100))
+        core_in_board.apply(SelectResponder("Аня"))
+        core_in_board.apply(Judge(True))              # → BOARD, Аня +100
+        assert core_in_board.state.phase == Phase.BOARD
+
+        core_in_board.apply(FinishGame())
+        assert core_in_board.state.phase == Phase.END
+        assert core_in_board.state.players["Аня"].score == 100
+        # использованная ячейка осталась used=True, остальные — False
+        cosmos = next(t for t in core_in_board.state.themes
+                      if t.name == "Космос")
+        cell_100 = next(c for c in cosmos.cells if c.value == 100)
+        cell_200 = next(c for c in cosmos.cells if c.value == 200)
+        assert cell_100.used is True
+        assert cell_200.used is False
+
+    def test_finish_not_allowed_in_setup(self, core_with_players):
+        core_with_players.apply(FinishGame())
+        assert core_with_players.state.error is not None
+        assert core_with_players.state.phase == Phase.SETUP
+
+    def test_finish_not_allowed_in_question(self, core_in_question):
+        core_in_question.apply(FinishGame())
+        assert core_in_question.state.error is not None
+        assert core_in_question.state.phase == Phase.QUESTION
+
+    def test_finish_not_allowed_in_judging(self, core_in_judging):
+        core_in_judging.apply(FinishGame())
+        assert core_in_judging.state.error is not None
+        assert core_in_judging.state.phase == Phase.JUDGING
+
+    def test_finish_not_allowed_in_end(self):
+        core = GameCore(bank_loader(("Тема", [100])))
+        core.apply(AddPlayer("Аня"))
+        core.apply(StartGame())
+        core.apply(SelectCell("Тема", 100))
+        core.apply(SelectResponder("Аня"))
+        core.apply(Judge(True))
+        assert core.state.phase == Phase.END
+
+        core.apply(FinishGame())
+        assert core.state.error is not None
+        assert core.state.phase == Phase.END
+
+    def test_commands_rejected_after_finish(self, core_in_board):
+        """После FinishGame — фаза END, все команды отклоняются."""
+        core_in_board.apply(FinishGame())
+        assert core_in_board.state.phase == Phase.END
+
+        for cmd in (
+            SelectCell("Космос", 100),
+            SelectResponder("Аня"),
+            Judge(True),
+            SkipQuestion(),
+            ContinueAfterAnswer(),
+            AdjustScore("Аня", 100),
+        ):
+            core_in_board.apply(cmd)
+            assert core_in_board.state.error is not None
+            assert core_in_board.state.phase == Phase.END

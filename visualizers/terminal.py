@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
 from commands import (
-    AddPlayer, AdjustScore, ContinueAfterAnswer, Judge, Quit, 
+    AddPlayer, AdjustScore, ContinueAfterAnswer, FinishGame, Judge, Quit, 
     SelectBank, SelectCell, SelectModifierTarget, SelectResponder,
     SkipQuestion,  StartGame,
 )
@@ -148,6 +148,7 @@ class TerminalVisualizer(Visualizer):
         print()
         print("  Начислить очки вручную: 'score <игрок> <число>'")
         print("  Например: 'score Аня 500' или 'score Аня -200'")
+        print("  Завершить игру: 'end'")
 
     def _draw_question(self, cell: Cell, state: GameState) -> None:
         print()
@@ -209,7 +210,7 @@ class TerminalVisualizer(Visualizer):
         return {
             Phase.SETUP:       "Имя игрока, 'start' — начать, "
                             "'bank <путь>' — выбрать банк, Enter — выйти: ",
-            Phase.BOARD:       "Тема и стоимость (например '1 200'): ",
+            Phase.BOARD:       "Тема и стоимость (например '1 200', 'end' — завершить): ",
             Phase.QUESTION:    "Кто отвечает (номер или имя, 'skip' — пропустить): ",
             Phase.CAT_SELECT:  "КОТ В МЕШКЕ! Кто отвечает (номер или имя): ",
             Phase.MODIFIER_TARGET: "Цель модификатора (номер или имя): ",
@@ -264,6 +265,13 @@ class TerminalVisualizer(Visualizer):
     def _parse_board(self, line: str, state: GameState):
         parts = line.split()
         if not parts:
+            return None
+
+        # --- Завершение игры досрочно ---
+        if parts[0].lower() in ("end", "finish", "endgame", "завершить", "конец"):
+            if len(parts) == 1:
+                return FinishGame()
+            self._warn("Формат: 'end' (без аргументов)")
             return None
 
         # --- Команда ручного начисления очков ---
